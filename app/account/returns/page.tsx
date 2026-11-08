@@ -28,6 +28,7 @@ type ReturnRequest = {
   createdAt: string | null;
   reviewedAt: string | null;
   instructionsSent: boolean;
+  deadlineExpired: boolean;
   returnInstructions: ReturnInstructions | null;
 };
 
@@ -175,7 +176,11 @@ export default function MyReturnsPage() {
                 </div>
               )}
 
-             {item.status === "Approved" && !item.instructionsSent && (
+             {item.status === "Approved" &&
+  !item.instructionsSent &&
+  !item.deadlineExpired && (
+              
+               
   <div className="bg-green-50 border border-green-200 rounded-lg p-4 mt-4">
     <p className="text-green-800 font-semibold">
       Your return request is approved!
@@ -185,8 +190,20 @@ export default function MyReturnsPage() {
     </p>
   </div>
 )}
+{item.status === "Approved" && item.deadlineExpired && (
+  <div className="bg-red-50 border border-red-200 rounded-xl p-5 mt-5">
+    <h3 className="text-lg font-bold text-red-700 mb-2">
+      Return Deadline Expired
+    </h3>
 
-{item.status === "Approved" && item.instructionsSent && item.returnInstructions && (
+    <p className="text-red-700 text-sm">
+      Unfortunately, the deadline for returning this product has
+      passed. This product can no longer be returned.
+    </p>
+  </div>
+)}
+
+{item.status === "Approved" && item.instructionsSent && item.returnInstructions &&  !item.deadlineExpired && (
   <div className="bg-pink-50 border border-pink-200 rounded-xl p-5 mt-5">
     <h3 className="text-lg font-bold text-pink-700 mb-4">
       Your Return Instructions

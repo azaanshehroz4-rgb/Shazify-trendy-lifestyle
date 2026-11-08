@@ -26,6 +26,7 @@ export async function GET(req: Request) {
       .limit(100)
       .get();
 
+   const currentTime = Date.now();
    const requests = snapshot.docs.map((doc) => {
   const data = doc.data();
   const savedInstructions = data.returnInstructions;
@@ -38,6 +39,21 @@ export async function GET(req: Request) {
     status: data.status || "Pending",
     adminNote: data.adminNote || "",
     instructionsSent: data.instructionsSent === true,
+
+    
+    deadlineExpired: (() => {
+  const deadline = savedInstructions?.deadline || "";
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(deadline)) {
+    return false;
+  }
+
+  const deadlineEnd = new Date(
+    `${deadline}T23:59:59+05:00`
+  ).getTime();
+
+  return currentTime > deadlineEnd;
+})(),
 
     returnInstructions: savedInstructions
       ? {

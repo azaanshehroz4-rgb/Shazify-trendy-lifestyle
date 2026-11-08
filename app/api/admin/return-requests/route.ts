@@ -144,6 +144,26 @@ export async function POST(req: Request) {
           { status: 400 }
         );
       }
+      // Prevent updating or resending instructions after expiry
+const existingDeadline = String(
+  returnRequest.returnInstructions?.deadline || ""
+).trim();
+
+if (/^\d{4}-\d{2}-\d{2}$/.test(existingDeadline)) {
+  const existingDeadlineEnd = new Date(
+    `${existingDeadline}T23:59:59+05:00`
+  ).getTime();
+
+  if (Date.now() > existingDeadlineEnd) {
+    return NextResponse.json(
+      {
+        error:
+          "This return deadline has expired. Return instructions can no longer be updated or resent.",
+      },
+      { status: 409 }
+    );
+  }
+}
 
       const returnType = String(body.returnType || "").trim();
       const returnMethod = String(body.returnMethod || "").trim();
@@ -151,6 +171,33 @@ export async function POST(req: Request) {
       const returnAddress = String(body.returnAddress || "").trim();
       const instructions = String(body.instructions || "").trim();
       const deadline = String(body.deadline || "").trim();
+      if (!deadline) {
+  return NextResponse.json(
+    { error: "Return deadline is required." },
+    { status: 400 }
+  );
+}
+
+if (!/^\d{4}-\d{2}-\d{2}$/.test(deadline)) {
+  return NextResponse.json(
+    { error: "Please enter a valid return deadline." },
+    { status: 400 }
+  );
+}
+
+const newDeadlineEnd = new Date(
+  `${deadline}T23:59:59+05:00`
+).getTime();
+
+if (
+  !Number.isFinite(newDeadlineEnd) ||
+  newDeadlineEnd <= Date.now()
+) {
+  return NextResponse.json(
+    { error: "Return deadline must be a future date." },
+    { status: 400 }
+  );
+}
       const trackingNumber = String(body.trackingNumber || "").trim();
 
       if (
