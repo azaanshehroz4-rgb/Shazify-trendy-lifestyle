@@ -26,22 +26,41 @@ export async function GET(req: Request) {
       .limit(100)
       .get();
 
-    const requests = snapshot.docs.map((doc) => {
-      const data = doc.data();
+   const requests = snapshot.docs.map((doc) => {
+  const data = doc.data();
+  const savedInstructions = data.returnInstructions;
 
-      return {
-        id: doc.id,
-        orderId: data.orderId || "",
-        reason: data.reason || "",
-        description: data.description || "",
-        status: data.status || "Pending",
-        adminNote: data.adminNote || "",
-        createdAt:
-          data.createdAt?.toDate?.().toISOString() || null,
-        reviewedAt:
-          data.reviewedAt?.toDate?.().toISOString() || null,
-      };
-    });
+  return {
+    id: doc.id,
+    orderId: data.orderId || "",
+    reason: data.reason || "",
+    description: data.description || "",
+    status: data.status || "Pending",
+    adminNote: data.adminNote || "",
+    instructionsSent: data.instructionsSent === true,
+
+    returnInstructions: savedInstructions
+      ? {
+          returnType: savedInstructions.returnType || "",
+          returnMethod: savedInstructions.returnMethod || "",
+          courierName: savedInstructions.courierName || "",
+          returnAddress: savedInstructions.returnAddress || "",
+          instructions: savedInstructions.instructions || "",
+          deadline: savedInstructions.deadline || "",
+          trackingNumber: savedInstructions.trackingNumber || "",
+          sentAt:
+            savedInstructions.sentAt?.toDate?.().toISOString() ||
+            null,
+        }
+      : null,
+
+    createdAt:
+      data.createdAt?.toDate?.().toISOString() || null,
+
+    reviewedAt:
+      data.reviewedAt?.toDate?.().toISOString() || null,
+  };
+});
 
     requests.sort((a, b) => {
       return (

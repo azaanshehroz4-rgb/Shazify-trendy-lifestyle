@@ -62,6 +62,7 @@ export async function GET(req: Request) {
   }
   
 }
+
 export async function POST(req: Request) {
   try {
     const authorization = req.headers.get("authorization");
@@ -88,18 +89,10 @@ export async function POST(req: Request) {
 
     const requestId = String(body.requestId || "").trim();
     const action = String(body.action || "").trim();
-    const adminNote = String(body.adminNote || "").trim();
 
-    if (!requestId || !["Approved", "Rejected"].includes(action)) {
+    if (!requestId) {
       return NextResponse.json(
-        { error: "Invalid return request information." },
-        { status: 400 }
-      );
-    }
-
-    if (adminNote.length > 1000) {
-      return NextResponse.json(
-        { error: "Admin note is too long." },
+        { error: "Request ID is required." },
         { status: 400 }
       );
     }
@@ -119,6 +112,179 @@ export async function POST(req: Request) {
 
     const returnRequest = requestSnapshot.data()!;
 
+    const escapeHtml = (value: string) =>
+      value.replace(/[&<>"']/g, (char) => {
+        const entities: Record<string, string> = {
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        };
+        return entities[char];
+      });
+
+    const customerEmail = String(
+      returnRequest.customerEmail || ""
+    ).trim();
+
+    const customerName = escapeHtml(
+      String(returnRequest.customerName || "Customer")
+    );
+
+    const orderId = escapeHtml(
+      String(returnRequest.orderId || "")
+    );
+
+    // SEND RETURN INSTRUCTIONS
+    if (action === "SendInstructions") {
+      if (returnRequest.status !== "Approved") {
+        return NextResponse.json(
+          { error: "Only approved requests can receive return instructions." },
+          { status: 400 }
+        );
+      }
+
+      const returnType = String(body.returnType || "").trim();
+      const returnMethod = String(body.returnMethod || "").trim();
+      const courierName = String(body.courierName || "").trim();
+      const returnAddress = String(body.returnAddress || "").trim();
+      const instructions = String(body.instructions || "").trim();
+      const deadline = String(body.deadline || "").trim();
+      const trackingNumber = String(body.trackingNumber || "").trim();
+
+      if (
+        !["Direct Shazify", "Markaz"].includes(returnType) ||
+        !["Courier", "Pickup"].includes(returnMethod) ||
+        !instructions
+      ) {
+        return NextResponse.json(
+          { error: "Please provide valid return instructions." },
+          { status: 400 }
+        );
+      }
+
+      if (returnMethod === "Courier" && !returnAddress) {
+        return NextResponse.json(
+          { error: "Return address is required for courier returns." },
+          { status: 400 }
+        );
+      }
+
+      if (
+        [courierName, returnAddress, instructions, trackingNumber].some(
+          (value) => value.length > 2000
+        )
+      ) {
+        return NextResponse.json(
+          { error: "Return instruction details are too long." },
+          { status: 400 }
+        );
+      }
+
+      const returnInstructions = {
+        returnType,
+        returnMethod,
+        courierName,
+        returnAddress,
+        instructions,
+        deadline,
+        trackingNumber,
+        sentAt: new Date(),
+        sentBy: decodedToken.email,
+      };
+
+      await requestRef.update({
+        returnInstructions,
+        instructionsSent: true,
+      });
+
+      let emailSent = false;
+
+      if (customerEmail) {
+        try {
+          const emailResult = await resend.emails.send({
+            from: "Shazify <orders@shazify.shop>",
+            to: customerEmail,
+            replyTo: "shazifyofficial@gmail.com",
+            subject: `Return Instructions - ${orderId}`,
+            html: `
+              <div style="font-family:Arial,sans-serif;line-height:1.7">
+                <h2>Hello ${customerName},</h2>
+                <p>Your return instructions for order
+                <strong>${orderId}</strong> are ready.</p>
+
+                <p><strong>Return type:</strong> ${escapeHtml(returnType)}</p>
+                <p><strong>Return method:</strong> ${escapeHtml(returnMethod)}</p>
+
+                ${
+                  courierName
+                    ? `<p><strong>Courier:</strong> ${escapeHtml(courierName)}</p>`
+                    : ""
+                }
+
+                ${
+                  returnAddress
+                    ? `<p><strong>Return address:</strong><br/>${escapeHtml(returnAddress).replace(/\n/g, "<br/>")}</p>`
+                    : ""
+                }
+
+                <p><strong>Instructions:</strong><br/>
+                ${escapeHtml(instructions).replace(/\n/g, "<br/>")}</p>
+
+                ${
+                  deadline
+                    ? `<p><strong>Return deadline:</strong> ${escapeHtml(deadline)}</p>`
+                    : ""
+                }
+
+                ${
+                  trackingNumber
+                    ? `<p><strong>Tracking number:</strong> ${escapeHtml(trackingNumber)}</p>`
+                    : ""
+                }
+
+                <p>Please follow these instructions before dispatching your parcel.</p>
+                <p>Thank you for choosing Shazify.</p>
+                <p>Shazify Customer Support</p>
+              </div>
+            `,
+          });
+
+          if (!emailResult.error) {
+            emailSent = true;
+          } else {
+            console.error("Return instructions email error:", emailResult.error);
+          }
+        } catch (emailError) {
+          console.error("Return instructions email failed:", emailError);
+        }
+      }
+
+      return NextResponse.json({
+        success: true,
+        message: "Return instructions saved.",
+        emailSent,
+      });
+    }
+
+    // APPROVE OR REJECT
+    if (!["Approved", "Rejected"].includes(action)) {
+      return NextResponse.json(
+        { error: "Invalid action." },
+        { status: 400 }
+      );
+    }
+
+    const adminNote = String(body.adminNote || "").trim();
+
+    if (adminNote.length > 1000) {
+      return NextResponse.json(
+        { error: "Admin note is too long." },
+        { status: 400 }
+      );
+    }
+
     if (returnRequest.status !== "Pending") {
       return NextResponse.json(
         { error: "This request has already been reviewed." },
@@ -133,43 +299,29 @@ export async function POST(req: Request) {
       reviewedBy: decodedToken.email,
     });
 
-    // Send customer email
     let emailSent = false;
 
-    try {
-      const customerEmail = String(
-        returnRequest.customerEmail || ""
-      ).trim();
-
-      if (customerEmail) {
+    if (customerEmail) {
+      try {
         const isApproved = action === "Approved";
-
-        const safeName = String(
-          returnRequest.customerName || "Customer"
-        ).replace(/[<>&"']/g, "");
-
-        const safeOrderId = String(
-          returnRequest.orderId || ""
-        ).replace(/[<>&"']/g, "");
-
-        const safeNote = adminNote.replace(/[<>&"']/g, "");
+        const safeNote = escapeHtml(adminNote);
 
         const emailResult = await resend.emails.send({
           from: "Shazify <orders@shazify.shop>",
           to: customerEmail,
           replyTo: "shazifyofficial@gmail.com",
           subject: isApproved
-            ? `Return Request Approved - ${safeOrderId}`
-            : `Return Request Update - ${safeOrderId}`,
+            ? `Return Request Approved - ${orderId}`
+            : `Return Request Update - ${orderId}`,
           html: `
             <div style="font-family:Arial,sans-serif;line-height:1.7">
-              <h2>Hello ${safeName},</h2>
+              <h2>Hello ${customerName},</h2>
               <p>Your return request for order
-              <strong>${safeOrderId}</strong> has been
+              <strong>${orderId}</strong> has been
               <strong>${action}</strong>.</p>
               ${
                 isApproved
-                  ? "<p>Our team will contact you separately with the applicable return instructions. Please do not dispatch the parcel until you receive those instructions.</p>"
+                  ? "<p>Our team will send you separate return instructions. Please do not dispatch the parcel until you receive them.</p>"
                   : "<p>Unfortunately, we are unable to approve your return request.</p>"
               }
               ${
@@ -188,9 +340,9 @@ export async function POST(req: Request) {
         } else {
           console.error("Return email error:", emailResult.error);
         }
+      } catch (emailError) {
+        console.error("Return email sending failed:", emailError);
       }
-    } catch (emailError) {
-      console.error("Return email sending failed:", emailError);
     }
 
     return NextResponse.json({
@@ -202,7 +354,7 @@ export async function POST(req: Request) {
     console.error("RETURN REVIEW ERROR:", error);
 
     return NextResponse.json(
-      { error: "Unable to review return request." },
+      { error: "Unable to process return request." },
       { status: 500 }
     );
   }

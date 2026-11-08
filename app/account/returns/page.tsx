@@ -7,6 +7,17 @@ import Footer from "../../components/Footer";
 import { useAuth } from "../../context/AuthContext";
 import { useRouter } from "next/navigation";
 
+type ReturnInstructions = {
+  returnType: string;
+  returnMethod: string;
+  courierName: string;
+  returnAddress: string;
+  instructions: string;
+  deadline: string;
+  trackingNumber: string;
+  sentAt: string | null;
+};
+
 type ReturnRequest = {
   id: string;
   orderId: string;
@@ -16,6 +27,8 @@ type ReturnRequest = {
   adminNote: string;
   createdAt: string | null;
   reviewedAt: string | null;
+  instructionsSent: boolean;
+  returnInstructions: ReturnInstructions | null;
 };
 
 export default function MyReturnsPage() {
@@ -162,11 +175,84 @@ export default function MyReturnsPage() {
                 </div>
               )}
 
-              {item.status === "Approved" && (
-                <p className="text-green-700 text-sm mt-4">
-                  Your request is approved. Please wait for our return instructions before dispatching the product.
-                </p>
-              )}
+             {item.status === "Approved" && !item.instructionsSent && (
+  <div className="bg-green-50 border border-green-200 rounded-lg p-4 mt-4">
+    <p className="text-green-800 font-semibold">
+      Your return request is approved!
+    </p>
+    <p className="text-green-700 text-sm mt-1">
+      Please wait for our return instructions before dispatching your product.
+    </p>
+  </div>
+)}
+
+{item.status === "Approved" && item.instructionsSent && item.returnInstructions && (
+  <div className="bg-pink-50 border border-pink-200 rounded-xl p-5 mt-5">
+    <h3 className="text-lg font-bold text-pink-700 mb-4">
+      Your Return Instructions
+    </h3>
+
+    <div className="space-y-3 text-sm text-gray-700">
+      <p>
+        <strong>Return Type:</strong>{" "}
+        {item.returnInstructions.returnType}
+      </p>
+
+      <p>
+        <strong>Return Method:</strong>{" "}
+        {item.returnInstructions.returnMethod}
+      </p>
+
+      {item.returnInstructions.courierName && (
+        <p>
+          <strong>Courier:</strong>{" "}
+          {item.returnInstructions.courierName}
+        </p>
+      )}
+
+      {item.returnInstructions.returnAddress && (
+        <div>
+          <strong>Return Address:</strong>
+          <p className="whitespace-pre-wrap mt-1">
+            {item.returnInstructions.returnAddress}
+          </p>
+        </div>
+      )}
+
+      <div>
+        <strong>Instructions:</strong>
+        <p className="whitespace-pre-wrap mt-1">
+          {item.returnInstructions.instructions}
+        </p>
+      </div>
+
+      {item.returnInstructions.deadline && (
+        <p>
+          <strong>Return Deadline:</strong>{" "}
+          {item.returnInstructions.deadline}
+        </p>
+      )}
+
+      {item.returnInstructions.trackingNumber && (
+        <p>
+          <strong>Tracking Number:</strong>{" "}
+          {item.returnInstructions.trackingNumber}
+        </p>
+      )}
+
+      {item.returnInstructions.sentAt && (
+        <p className="text-gray-500 text-xs">
+          Instructions sent:{" "}
+          {new Date(item.returnInstructions.sentAt).toLocaleString()}
+        </p>
+      )}
+    </div>
+
+    <p className="text-pink-700 font-semibold text-sm mt-4">
+      Please follow these instructions carefully before returning your product.
+    </p>
+  </div>
+)}
 
               {item.status === "Pending" && (
                 <p className="text-yellow-700 text-sm mt-4">

@@ -8,6 +8,18 @@ import AdminSidebar from "../../components/AdminSidebar";
 import { useAuth } from "../../context/AuthContext";
 import { useRouter } from "next/navigation";
 
+
+type ReturnInstructions = {
+  returnType: "Direct Shazify" | "Markaz";
+  returnMethod: "Courier" | "Pickup";
+  courierName?: string;
+  returnAddress?: string;
+  instructions: string;
+  deadline?: string;
+  trackingNumber?: string;
+  sentAt?: string | null;
+};
+
 type ReturnRequest = {
   id: string;
   orderId: string;
@@ -19,6 +31,8 @@ type ReturnRequest = {
   createdAt?: string | null;
   deliveredAt?: string | null;
   adminNote?: string;
+  instructionsSent?: boolean;
+  returnInstructions?: ReturnInstructions;
 };
 
 export default function AdminReturnRequestsPage() {
@@ -32,6 +46,17 @@ export default function AdminReturnRequestsPage() {
   const [processingId, setProcessingId] = useState("");
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
+  const [instructionForms, setInstructionForms] = useState<
+  Record<string, {
+    returnType: "Direct Shazify" | "Markaz";
+    returnMethod: "Courier" | "Pickup";
+    courierName: string;
+    returnAddress: string;
+    instructions: string;
+    deadline: string;
+    trackingNumber: string;
+  }>
+>({});
 
   useEffect(() => {
     if (loading) return;
@@ -141,6 +166,107 @@ export default function AdminReturnRequestsPage() {
       setProcessingId("");
     }
   };
+  const sendReturnInstructions = async (requestId: string) => {
+  const form = instructionForms[requestId];
+
+  if (!form) {
+    setMessage("Please fill in the return instructions.");
+    return;
+  }
+
+  if (!form.instructions.trim()) {
+    setMessage("Return instructions are required.");
+    return;
+  }
+
+  if (form.returnMethod === "Courier" && !form.returnAddress.trim()) {
+    setMessage("Return address is required for courier returns.");
+    return;
+  }
+
+  if (
+    form.returnType === "Markaz" &&
+    !window.confirm(
+      "Have you confirmed these return instructions with Markaz?"
+    )
+  ) {
+    return;
+  }
+
+  try {
+    setProcessingId(requestId);
+    setMessage("");
+
+    const token = await user!.getIdToken();
+
+    const response = await fetch("/api/admin/return-requests", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        requestId,
+        action: "SendInstructions",
+        ...form,
+      }),
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error || "Unable to send return instructions.");
+    }
+
+    setMessage(
+      data.emailSent
+        ? "Return instructions saved and customer email sent successfully."
+        : "Return instructions saved, but customer email could not be sent."
+    );
+
+    await fetchRequests();
+  } catch (error) {
+    setMessage(
+      error instanceof Error
+        ? error.message
+        : "Something went wrong."
+    );
+  } finally {
+    setProcessingId("");
+  }
+};
+const updateInstructionForm = (
+  requestId: string,
+  field:
+    | "returnType"
+    | "returnMethod"
+    | "courierName"
+    | "returnAddress"
+    | "instructions"
+    | "deadline"
+    | "trackingNumber",
+  value: string
+) => {
+  setInstructionForms((prev) => {
+    const current = prev[requestId] || {
+      returnType: "Direct Shazify" as const,
+      returnMethod: "Courier" as const,
+      courierName: "",
+      returnAddress: "",
+      instructions: "",
+      deadline: "",
+      trackingNumber: "",
+    };
+
+    return {
+      ...prev,
+      [requestId]: {
+        ...current,
+        [field]: value,
+      } as (typeof instructionForms)[string],
+    };
+  });
+};
 
   if (loading || !user || user.email !== ADMIN_EMAIL) {
     return <p className="p-10">Checking admin access...</p>;
@@ -334,6 +460,188 @@ export default function AdminReturnRequestsPage() {
                         </p>
                       </div>
                     )}
+                    {request.status === "Approved" && (
+  <div className="mt-6 border-t pt-5">
+    <h3 className="text-lg font-bold text-pink-600 mb-4">
+      Return Instructions
+    </h3>
+
+    {request.instructionsSent && (
+      <p className="text-green-700 bg-green-50 rounded-lg p-3 mb-4">
+        Instructions have already been sent. You can update and resend them.
+      </p>
+    )}
+
+    {(() => {
+      const form = instructionForms[request.id] || {
+        returnType: "Direct Shazify" as const,
+        returnMethod: "Courier" as const,
+        courierName: "",
+        returnAddress: "",
+        instructions: "",
+        deadline: "",
+        trackingNumber: "",
+      };
+
+      return (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-semibold mb-2">
+                Return Type
+              </label>
+              <select
+                value={form.returnType}
+                onChange={(e) =>
+                  updateInstructionForm(
+                    request.id,
+                    "returnType",
+                    e.target.value
+                  )
+                }
+                className="w-full border rounded-lg px-4 py-3"
+              >
+                <option value="Direct Shazify">Direct Shazify</option>
+                <option value="Markaz">Markaz</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold mb-2">
+                Return Method
+              </label>
+              <select
+                value={form.returnMethod}
+                onChange={(e) =>
+                  updateInstructionForm(
+                    request.id,
+                    "returnMethod",
+                    e.target.value
+                  )
+                }
+                className="w-full border rounded-lg px-4 py-3"
+              >
+                <option value="Courier">Courier</option>
+                <option value="Pickup">Pickup</option>
+              </select>
+            </div>
+          </div>
+
+          {form.returnMethod === "Courier" && (
+            <>
+              <div>
+                <label className="block text-sm font-semibold mb-2">
+                  Courier Name
+                </label>
+                <input
+                  value={form.courierName}
+                  onChange={(e) =>
+                    updateInstructionForm(
+                      request.id,
+                      "courierName",
+                      e.target.value
+                    )
+                  }
+                  placeholder="e.g. TCS, Leopards"
+                  className="w-full border rounded-lg px-4 py-3"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-semibold mb-2">
+                  Return Address
+                </label>
+                <textarea
+                  value={form.returnAddress}
+                  onChange={(e) =>
+                    updateInstructionForm(
+                      request.id,
+                      "returnAddress",
+                      e.target.value
+                    )
+                  }
+                  rows={3}
+                  placeholder="Enter confirmed return address"
+                  className="w-full border rounded-lg px-4 py-3"
+                />
+              </div>
+            </>
+          )}
+
+          <div>
+            <label className="block text-sm font-semibold mb-2">
+              Instructions *
+            </label>
+            <textarea
+              value={form.instructions}
+              onChange={(e) =>
+                updateInstructionForm(
+                  request.id,
+                  "instructions",
+                  e.target.value
+                )
+              }
+              rows={4}
+              maxLength={3000}
+              placeholder="Explain how the customer should return the product..."
+              className="w-full border rounded-lg px-4 py-3"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-semibold mb-2">
+                Return Deadline (Optional)
+              </label>
+              <input
+                type="date"
+                value={form.deadline}
+                onChange={(e) =>
+                  updateInstructionForm(
+                    request.id,
+                    "deadline",
+                    e.target.value
+                  )
+                }
+                className="w-full border rounded-lg px-4 py-3"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold mb-2">
+                Tracking Number (Optional)
+              </label>
+              <input
+                value={form.trackingNumber}
+                onChange={(e) =>
+                  updateInstructionForm(
+                    request.id,
+                    "trackingNumber",
+                    e.target.value
+                  )
+                }
+                placeholder="Enter tracking number"
+                className="w-full border rounded-lg px-4 py-3"
+              />
+            </div>
+          </div>
+
+          <button
+            onClick={() => sendReturnInstructions(request.id)}
+            disabled={processingId === request.id}
+            className="bg-pink-600 hover:bg-pink-700 disabled:opacity-50 text-white px-6 py-3 rounded-lg font-semibold"
+          >
+            {processingId === request.id
+              ? "Sending..."
+              : request.instructionsSent
+              ? "Update & Resend Instructions"
+              : "Send Return Instructions"}
+          </button>
+        </div>
+      );
+    })()}
+  </div>
+)}
                   </div>
                 ))}
               </div>
