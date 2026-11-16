@@ -165,11 +165,14 @@ export default async function ProductPage({
         ]
       : [],
 
-    brand: {
-      "@type": "Brand",
-      name: "Shazify",
-    },
-
+   ...(typeof product.brand === "string" && product.brand.trim()
+  ? {
+      brand: {
+        "@type": "Brand",
+        name: product.brand.trim(),
+      },
+    }
+  : {}),
     sku: product.id,
 
     ...(totalReviews > 0

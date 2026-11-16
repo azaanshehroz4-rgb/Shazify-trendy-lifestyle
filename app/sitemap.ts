@@ -1,6 +1,5 @@
 import type { MetadataRoute } from "next";
-import { collection, getDocs } from "firebase/firestore";
-import { db } from "./lib/firebase";
+import { adminDb } from "./lib/firebaseAdmin";
 
 const SITE_URL = "https://www.shazify.shop";
 export const revalidate = 3600;
@@ -39,8 +38,30 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     },
   ];
 
-  const snapshot = await getDocs(collection(db, "products"));
+  const snapshot = await adminDb.collection("products").get();
+const blogSnapshot = await adminDb
+  .collection("blogPosts")
+  .where("status", "==", "published")
+  .get();
 
+
+const blogPages: MetadataRoute.Sitemap = blogSnapshot.docs
+  .map((doc) => {
+    const data = doc.data();
+
+    if (!data.slug) return null;
+
+    return {
+      url: `${SITE_URL}/blog/${data.slug}`,
+      lastModified:
+        data.updatedAt?.toDate?.() ??
+        data.publishedAt?.toDate?.() ??
+        undefined,
+      changeFrequency: "weekly" as const,
+      priority: 0.7,
+    };
+  })
+  .filter((page): page is NonNullable<typeof page> => page !== null);
   const products = snapshot.docs.map((doc) => {
     const data = doc.data();
 
@@ -85,9 +106,15 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     })
   );
 
-  return [
-    ...staticPages,
-    ...productPages,
-    ...categoryPages,
-  ];
+ return [
+  ...staticPages,
+  {
+    url: `${SITE_URL}/blog`,
+    changeFrequency: "weekly",
+    priority: 0.7,
+  },
+  ...productPages,
+  ...categoryPages,
+  ...blogPages,
+];
 }

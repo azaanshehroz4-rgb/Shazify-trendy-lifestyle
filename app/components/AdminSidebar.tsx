@@ -12,6 +12,7 @@ export default function AdminSidebar() {
       href: "/admin",
       icon: "🏠",
     },
+    { name: "Blog Manager", href: "/admin/blog", icon: "📝" },
     {
       name: "Products",
       href: "/admin/products",

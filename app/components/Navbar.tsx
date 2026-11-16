@@ -159,6 +159,10 @@ export default function Navbar() {
             Deals
           </Link>
 
+          <Link href="/blog" className="hover:text-yellow-300 transition">
+           Blog
+          </Link>
+
           <Link href="/about" className="hover:text-yellow-300 transition">
             About
           </Link>
@@ -212,6 +216,14 @@ export default function Navbar() {
             <Link href="/deals" onClick={closeMenu} className="block py-2 hover:text-yellow-300">
               Deals
             </Link>
+            <Link
+              href="/blog"
+              onClick={closeMenu}
+              className="block py-2 hover:text-yellow-300"
+            >
+                Blog
+            </Link>
+            
 
             <Link href="/about" onClick={closeMenu} className="block py-2 hover:text-yellow-300">
               About

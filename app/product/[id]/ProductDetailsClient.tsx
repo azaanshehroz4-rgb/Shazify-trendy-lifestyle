@@ -153,19 +153,29 @@ const filteredReviews = sortedReviews.filter((review: any) => {
 }
 
 setQuestionsLoading(false);
-  const reviewsQuery = query(
-  collection(db, "reviews"),
-  where("productId", "==", product.id)
+ const token = user ? await user.getIdToken() : null;
+
+const reviewsResponse = await fetch(
+  `/api/reviews?productId=${encodeURIComponent(product.id)}`,
+  {
+    headers: token
+      ? { Authorization: `Bearer ${token}` }
+      : {},
+  }
 );
 
-const reviewSnapshot = await getDocs(reviewsQuery);
+const reviewsResult = await reviewsResponse.json();
 
-const reviewData = reviewSnapshot.docs.map((doc) => ({
-  id: doc.id,
-  ...doc.data(),
-}));
+if (!reviewsResponse.ok) {
+  throw new Error(
+    reviewsResult.error || "Failed to load reviews."
+  );
+}
+
+const reviewData = reviewsResult.reviews || [];
 
 setReviews(reviewData);
+
 if (reviewData.length > 0) {
   const total = reviewData.reduce(
     (sum: number, review: any) => sum + review.rating,
@@ -238,24 +248,40 @@ const handlePinterestShare = () => {
   window.open(pinterestUrl, "_blank");
 };
 
+
 const handleSubmitReview = async () => {
-  if (!reviewName || !reviewComment) {
+  if (!user) {
+    alert("Please login first.");
+    return;
+  }
+
+  if (!reviewName.trim() || !reviewComment.trim()) {
     alert("Please fill all fields.");
     return;
   }
 
   try {
-    await addDoc(collection(db, "reviews"), {
-      productId: product.id,
-      productName: product.name,
-      userId: user?.uid,
-      email: user?.email,
-      name: reviewName,
-      rating: reviewRating,
-      comment: reviewComment,
-      createdAt: serverTimestamp(),
-      verifiedPurchase: false,
+    const token = await user.getIdToken();
+
+    const response = await fetch("/api/reviews", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        productId: product.id,
+        name: reviewName.trim(),
+        rating: reviewRating,
+        comment: reviewComment.trim(),
+      }),
     });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.error || "Failed to submit review.");
+    }
 
     alert("Review submitted successfully!");
 
@@ -263,25 +289,36 @@ const handleSubmitReview = async () => {
     setReviewRating(5);
     setReviewComment("");
 
-   const reviewsQuery = query(
-  collection(db, "reviews"),
-  where("productId", "==", product.id)
+    const refreshResponse = await fetch(
+  `/api/reviews?productId=${encodeURIComponent(product.id)}`,
+  {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  }
 );
 
-const reviewSnapshot = await getDocs(reviewsQuery);
+const refreshResult = await refreshResponse.json();
 
-const reviewData = reviewSnapshot.docs.map((doc) => ({
-  id: doc.id,
-  ...doc.data(),
-}));
+if (!refreshResponse.ok) {
+  throw new Error(
+    refreshResult.error || "Failed to refresh reviews."
+  );
+}
 
-setReviews(reviewData);
+setReviews(refreshResult.reviews || []);
 
   } catch (error) {
     console.error("Submit review error:", error);
-    alert("Failed to submit review.");
+
+    alert(
+      error instanceof Error
+        ? error.message
+        : "Failed to submit review."
+    );
   }
 };
+
 const handleSubmitQuestion = async () => {
   if (!questionName || !questionText) {
     alert("Please fill all fields.");
@@ -322,6 +359,7 @@ const handleSubmitQuestion = async () => {
   }
 };
 
+
 const handleDeleteReview = async (reviewId: string) => {
   if (!user) {
     alert("Please login first.");
@@ -335,9 +373,22 @@ const handleDeleteReview = async (reviewId: string) => {
   if (!confirmDelete) return;
 
   try {
-    const reviewRef = doc(db, "reviews", reviewId);
+    const token = await user.getIdToken();
 
-    await deleteDoc(reviewRef);
+    const response = await fetch("/api/reviews", {
+      method: "DELETE",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ reviewId }),
+    });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.error || "Failed to delete review.");
+    }
 
     setReviews((prevReviews) =>
       prevReviews.filter((review) => review.id !== reviewId)
@@ -346,13 +397,20 @@ const handleDeleteReview = async (reviewId: string) => {
     alert("Review deleted successfully!");
   } catch (error) {
     console.error("Delete review error:", error);
-    alert("Failed to delete review.");
+
+    alert(
+      error instanceof Error
+        ? error.message
+        : "Failed to delete review."
+    );
   }
 };
 
+
+
 const handleEditReview = async (review: any) => {
-  if (!user || review.userId !== user.uid) {
-    alert("You can only edit your own review.");
+  if (!user) {
+    alert("Please login first.");
     return;
   }
 
@@ -369,11 +427,25 @@ const handleEditReview = async (review: any) => {
   }
 
   try {
-    const reviewRef = doc(db, "reviews", review.id);
+    const token = await user.getIdToken();
 
-    await updateDoc(reviewRef, {
-      comment: newComment.trim(),
+    const response = await fetch("/api/reviews", {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        reviewId: review.id,
+        comment: newComment.trim(),
+      }),
     });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.error || "Failed to update review.");
+    }
 
     setReviews((prevReviews) =>
       prevReviews.map((item) =>
@@ -389,9 +461,15 @@ const handleEditReview = async (review: any) => {
     alert("Review updated successfully!");
   } catch (error) {
     console.error("Edit review error:", error);
-    alert("Failed to edit review.");
+
+    alert(
+      error instanceof Error
+        ? error.message
+        : "Failed to edit review."
+    );
   }
 };
+
 
   return (
     <div className="max-w-7xl mx-auto p-10">
@@ -824,7 +902,7 @@ const handleEditReview = async (review: any) => {
           <p className="text-gray-600 mt-3">
             {review.comment}
           </p>
-{user && review.userId === user.uid && (
+{user && review.isOwner && (
   <div className="flex gap-3 mt-4">
 
     <button

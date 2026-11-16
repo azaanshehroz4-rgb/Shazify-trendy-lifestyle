@@ -12,27 +12,41 @@ export default function MyReviewsPage() {
 
 const [reviews, setReviews] = useState<any[]>([]);
 
+
 useEffect(() => {
   const fetchReviews = async () => {
-    if (!user) return;
+    if (!user) {
+      setReviews([]);
+      return;
+    }
 
-    const snapshot = await getDocs(collection(db, "reviews"));
+    try {
+      const token = await user.getIdToken();
 
-    const data = snapshot.docs
-      .map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      }))
-      .filter(
-        (review: any) =>
-          review.userId === user.uid
-      );
+      const response = await fetch("/api/my-reviews", {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
 
-    setReviews(data);
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          result.error || "Failed to load your reviews."
+        );
+      }
+
+      setReviews(result.reviews || []);
+    } catch (error) {
+      console.error("Fetch my reviews error:", error);
+      setReviews([]);
+    }
   };
 
   fetchReviews();
 }, [user]);
+
   return (
     <>
       <Navbar />
