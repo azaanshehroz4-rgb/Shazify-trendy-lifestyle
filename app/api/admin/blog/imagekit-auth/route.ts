@@ -27,12 +27,15 @@ export async function GET(req: Request) {
       true
     );
 
-    if (decodedToken.email !== ADMIN_EMAIL) {
-      return NextResponse.json(
-        { error: "Unauthorized admin access." },
-        { status: 403 }
-      );
-    }
+  if (
+  decodedToken.email !== ADMIN_EMAIL ||
+  decodedToken.email_verified !== true
+) {
+  return NextResponse.json(
+    { error: "Unauthorized admin access." },
+    { status: 403 }
+  );
+}
 
     const authenticationParameters =
       imagekit.helper.getAuthenticationParameters();

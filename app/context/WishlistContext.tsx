@@ -90,10 +90,17 @@ useEffect(() => {
   }
 
   try {
-    await addDoc(collection(db, "wishlists"), {
-      userId: user.uid,
-      ...product,
-    });
+    console.log("WISHLIST PRODUCT:", product);
+  await addDoc(collection(db, "wishlists"), {
+  id: product.id,
+  name: product.name,
+  category: product.category,
+  image: product.image,
+  price: product.price,
+  oldPrice: product.oldPrice,
+  rating: product.rating,
+  userId: user.uid,
+});
 
     setWishlist((prev) => [...prev, product]);
   } catch (error) {

@@ -3,45 +3,60 @@
 import Navbar from "../../../components/Navbar";
 import Footer from "../../../components/Footer";
 import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
-import {
-  doc,
-  getDoc,
-  updateDoc,
-  serverTimestamp,
-} from "firebase/firestore";
+import { useParams, useRouter } from "next/navigation";
+import { doc, getDoc } from "firebase/firestore";
 import { db } from "../../../lib/firebase";
 import { useAuth } from "../../../context/AuthContext";
-import { useRouter } from "next/navigation";
 import { logActivity } from "../../../lib/activityLogger";
 import { formatPrice } from "../../../lib/currency";
 
 export default function AdminOrderDetailsPage() {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
 const router = useRouter();
     const { id } = useParams();
+
+const orderId =
+  typeof id === "string" &&
+  /^[A-Za-z0-9_-]{1,150}$/.test(id)
+    ? id
+    : null;
 
 const [order, setOrder] = useState<any>(null);
 const [loading, setLoading] = useState(true);
 const ADMIN_EMAIL = "shazifyofficial@gmail.com";
+const isVerifiedAdmin =
+  !!user &&
+  user.email === ADMIN_EMAIL &&
+  user.emailVerified;
 const [trackingNumber, setTrackingNumber] = useState("");
 const [courier, setCourier] = useState("");
 
 useEffect(() => {
+  if (authLoading) return;
+
   if (!user) {
     router.push("/login");
     return;
   }
 
-  if (user.email !== ADMIN_EMAIL) {
+  if (user.email !== ADMIN_EMAIL || !user.emailVerified) {
     router.push("/");
   }
-}, [user, router]);
+}, [user, authLoading, router]);
 useEffect(() => {
+  if (authLoading) return;
+
+  if (!user || user.email !== ADMIN_EMAIL || !user.emailVerified) {
+    setLoading(false);
+    return;
+  }
+if (!orderId) {
+  setLoading(false);
+  return;
+}
   const fetchOrder = async () => {
     try {
-      const docRef = doc(db, "orders", id as string);
-
+      const docRef = doc(db, "orders", orderId);
       const docSnap = await getDoc(docRef);
 
       if (docSnap.exists()) {
@@ -49,35 +64,61 @@ useEffect(() => {
           id: docSnap.id,
           ...docSnap.data(),
         });
+
         setTrackingNumber(docSnap.data().trackingNumber || "");
         setCourier(docSnap.data().courier || "");
       }
     } catch (error) {
-      console.error(error);
+      console.error("FETCH ADMIN ORDER ERROR:", error);
+    } finally {
+      setLoading(false);
     }
-
-    setLoading(false);
   };
 
   fetchOrder();
-}, [id]);
+}, [orderId, user, authLoading]);
+
+const recordActivity = async (message: string) => {
+  try {
+    await logActivity(message);
+  } catch (error) {
+    console.error("Activity logging failed:", error);
+  }
+};
+
 const updateStatus = async (status: string) => {
-  if (!order) return;
+ if (!order || !isVerifiedAdmin) {
+  alert("Verified admin access required.");
+  return;
+}
 
   try {
-    const orderRef = doc(db, "orders", order.id);
+    const token = await user.getIdToken();
 
-    const updateData: any = {
-      status,
-    };
+    const response = await fetch(
+      `/api/admin/orders/${encodeURIComponent(order.id)}`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          action: "updateStatus",
+          status,
+        }),
+      }
+    );
 
-    // Save delivery date only once
-    if (status === "Delivered" && !order.deliveredAt) {
-      updateData.deliveredAt = serverTimestamp();
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(
+        result.message || "Unable to update order status."
+      );
     }
 
-    await updateDoc(orderRef, updateData);
-
+    const orderRef = doc(db, "orders", order.id);
     const updatedSnap = await getDoc(orderRef);
 
     if (updatedSnap.exists()) {
@@ -87,39 +128,170 @@ const updateStatus = async (status: string) => {
       });
     }
 
-    await logActivity(
-      `Order ${order.id.slice(0, 8)} status changed to ${status}`
-    );
+   await recordActivity(
+  `Order ${order.id.slice(0, 8)} status changed to ${status}`
+);
 
     alert("Order status updated successfully!");
-
   } catch (error) {
-    console.error(error);
-    alert("Failed to update order status.");
+    console.error("Update order status error:", error);
+
+    alert(
+      error instanceof Error
+        ? error.message
+        : "Failed to update order status."
+    );
   }
 };
+
+
 const saveTrackingInfo = async () => {
-  if (!order) return;
+  if (!order || !user) {
+    alert("Please login as admin.");
+    return;
+  }
+
+  if (!trackingNumber.trim() || !courier.trim()) {
+    alert("Please enter both tracking number and courier.");
+    return;
+  }
 
   try {
-    await updateDoc(doc(db, "orders", order.id), {
-      trackingNumber,
-      courier,
-    });
+    const token = await user.getIdToken();
 
-    await logActivity(
-      `Tracking updated for ${order.orderId || order.id}`
+    const response = await fetch(
+      `/api/admin/orders/${encodeURIComponent(order.id)}`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          action: "updateTracking",
+          trackingNumber: trackingNumber.trim(),
+          courier: courier.trim(),
+        }),
+      }
     );
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(
+        result.message || "Unable to save tracking information."
+      );
+    }
+
+    const orderRef = doc(db, "orders", order.id);
+    const updatedSnap = await getDoc(orderRef);
+
+    if (updatedSnap.exists()) {
+      setOrder({
+        id: updatedSnap.id,
+        ...updatedSnap.data(),
+      });
+    }
+
+   await recordActivity(
+  `Tracking updated for ${order.orderId || order.id}`
+);
 
     alert("Tracking information saved!");
   } catch (error) {
-    console.error(error);
+    console.error("Save tracking error:", error);
+
+    alert(
+      error instanceof Error
+        ? error.message
+        : "Failed to save tracking information."
+    );
   }
 };
-  return (
-    <>
-      <Navbar />
 
+
+const cancelOrder = async () => {
+  if (!order || !user) {
+    alert("Please login as admin.");
+    return;
+  }
+
+  if (
+    order.status !== "Pending" &&
+    order.status !== "Processing"
+  ) {
+    alert("Only Pending or Processing orders can be cancelled.");
+    return;
+  }
+
+  const confirmCancel = window.confirm(
+    "Are you sure you want to cancel this order? This action cannot be undone."
+  );
+
+  if (!confirmCancel) return;
+
+  const cancellationReason = window.prompt(
+    "Enter the cancellation reason:"
+  );
+
+  if (cancellationReason === null) return;
+
+  try {
+    const token = await user.getIdToken();
+
+    const response = await fetch(
+      `/api/admin/orders/${encodeURIComponent(order.id)}`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          action: "cancel",
+          cancellationReason: cancellationReason.trim(),
+        }),
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(
+        result.message || "Unable to cancel this order."
+      );
+    }
+
+    const orderRef = doc(db, "orders", order.id);
+    const updatedSnap = await getDoc(orderRef);
+
+    if (updatedSnap.exists()) {
+      setOrder({
+        id: updatedSnap.id,
+        ...updatedSnap.data(),
+      });
+    }
+
+    await recordActivity(
+      `Order ${order.id.slice(0, 8)} cancelled by admin`
+    );
+
+    alert(result.message || "Order cancelled successfully!");
+  } catch (error) {
+    console.error("Cancel order error:", error);
+
+    alert(
+      error instanceof Error
+        ? error.message
+        : "Failed to cancel order."
+    );
+  }
+};
+
+
+  return (
+  <>
+      <Navbar />
       <div className="max-w-7xl mx-auto p-10">
 
         <h1 className="text-4xl font-bold text-pink-600 mb-8">
@@ -128,7 +300,11 @@ const saveTrackingInfo = async () => {
 
         <div className="bg-white rounded-2xl shadow-lg p-8">
 
-          {loading ? (
+          {authLoading ||
+  !user ||
+  user.email !== ADMIN_EMAIL ||
+  !user.emailVerified ||
+  loading ? (
   <p className="text-gray-500">Loading Order...</p>
 ) : order ? (
   <div className="space-y-6">
@@ -210,6 +386,18 @@ const saveTrackingInfo = async () => {
     Delivered
   </button>
 
+
+{(order.status === "Pending" ||
+  order.status === "Processing") && (
+  <button
+    onClick={cancelOrder}
+    className="bg-red-600 text-white px-4 py-2 rounded-lg hover:bg-red-700"
+  >
+    Cancel Order
+  </button>
+)}
+
+
 </div>
 
     <div className="mt-10">
@@ -220,7 +408,7 @@ const saveTrackingInfo = async () => {
 
   <div className="space-y-4">
 
-    {order.products.map((item: any) => (
+    {(Array.isArray(order.products) ? order.products : []).map((item: any) => (
 
      <div
        key={item.id}

@@ -1,11 +1,7 @@
 "use client";
 
-import { db } from "../lib/firebase";
-import {
-  collection,
-  addDoc,
-  serverTimestamp,
-} from "firebase/firestore";
+
+
 import { useAuth } from "../context/AuthContext";
 import { useCart } from "../hooks/useCart";
 import { useRouter } from "next/navigation";
@@ -14,7 +10,7 @@ import { formatPrice } from "../lib/currency";
 import { useCurrency } from "../context/CurrencyContext";
 
 export default function CheckoutPage() {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const router = useRouter();
   const { cart, totalItems, totalPrice, clearCart } = useCart();
   const { currency } = useCurrency();
@@ -43,225 +39,157 @@ export default function CheckoutPage() {
     }
   }, [user]);
 
-  const handlePlaceOrder = async () => {
-    if (placingOrder) return;
+const handlePlaceOrder = async () => {
+  if (placingOrder) return;
 
-    if (cart.length === 0) {
-      alert("Your cart is empty.");
-      return;
+  if (cart.length === 0) {
+    alert("Your cart is empty!");
+    router.push("/cart");
+    return;
+  }
+
+  if (checkoutMode === "account" && !user) {
+    alert("Please login to continue.");
+    router.push("/login");
+    return;
+  }
+
+  if (
+    !fullName.trim() ||
+    !email.trim() ||
+    !phone.trim() ||
+    !city.trim() ||
+    !country.trim() ||
+    !address.trim()
+  ) {
+    alert("Please fill in all required fields.");
+    return;
+  }
+
+  if (paymentMethod !== "Cash on Delivery") {
+    alert("This payment method is currently unavailable.");
+    return;
+  }
+
+  setPlacingOrder(true);
+
+  try {
+    // Keep the same key if the customer retries after a network failure.
+    const storageKey = "shazify_order_idempotency_key";
+
+    let idempotencyKey =
+      window.sessionStorage.getItem(storageKey);
+
+    if (!idempotencyKey) {
+      idempotencyKey = window.crypto.randomUUID();
+      window.sessionStorage.setItem(
+        storageKey,
+        idempotencyKey
+      );
     }
 
-    if (checkoutMode === "account" && !user) {
-      router.push("/login?redirect=/checkout");
-      return;
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+
+    if (checkoutMode === "account" && user) {
+      const token = await user.getIdToken();
+      headers.Authorization = `Bearer ${token}`;
     }
 
-    if (!fullName.trim()) {
-      alert("Please enter your full name.");
-      return;
-    }
-
-    if (!email.trim()) {
-      alert("Please enter your email address.");
-      return;
-    }
-
-    if (!phone.trim()) {
-      alert("Please enter your phone number.");
-      return;
-    }
-
-    if (!city.trim()) {
-      alert("Please enter your city.");
-      return;
-    }
-
-    if (!country.trim()) {
-      alert("Please enter your country.");
-      return;
-    }
-
-    if (!address.trim()) {
-      alert("Please enter your shipping address.");
-      return;
-    }
-
-    try {
-      setPlacingOrder(true);
-
-      const orderId = `SHZ-${Date.now()}`;
-
-      const orderData: any = {
-        email: email.trim(),
+    const response = await fetch("/api/create-order", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        checkoutMode,
         fullName: fullName.trim(),
+        email:
+        checkoutMode === "account" && user?.email
+        ? user.email.trim()
+        : email.trim(),
         phone: phone.trim(),
         city: city.trim(),
         postalCode: postalCode.trim(),
         country: country.trim(),
         address: address.trim(),
-
         paymentMethod,
+        displayCurrency: currency,
+        idempotencyKey,
+        cart: cart.map((item) => ({
+          id: item.id,
+          quantity: item.quantity,
+        })),
+      }),
+    });
 
-        products: cart,
+    const result = await response.json();
 
-        totalItems,
-        totalPrice,
-        currency,
-
-        orderId,
-        status: "Pending",
-        paymentStatus: "Pending",
-        trackingNumber: "",
-
-        checkoutType:
-          checkoutMode === "guest"
-            ? "guest"
-            : "account",
-
-        isGuestOrder:
-          checkoutMode === "guest",
-
-        createdAt: serverTimestamp(),
-      };
-
-      if (checkoutMode === "account" && user) {
-        orderData.userId = user.uid;
-      }
-
-      // Create order
-      await addDoc(
-        collection(db, "orders"),
-        orderData
+    if (!response.ok || !result.success) {
+      throw new Error(
+        result.message || "Unable to place your order."
       );
-
-      /*
-       * Get Firebase ID token for account customers.
-       * Guest customers do not have a token.
-       */
-      let idToken = "";
-
-      if (user && checkoutMode === "account") {
-        try {
-          idToken = await user.getIdToken();
-        } catch (tokenError) {
-          console.error(
-            "Could not get Firebase ID token:",
-            tokenError
-          );
-        }
-      }
-
-      /*
-       * Send order confirmation email.
-       */
-      try {
-        const emailHeaders: HeadersInit = {
-          "Content-Type": "application/json",
-        };
-
-        if (idToken) {
-          emailHeaders.Authorization = `Bearer ${idToken}`;
-        }
-
-        const emailResponse = await fetch(
-          "/api/send-order-email",
-          {
-            method: "POST",
-            headers: emailHeaders,
-           body: JSON.stringify({
-             orderId,
-              email: email.trim(),
-         }),
-          }
-        );
-
-        const emailResult =
-          await emailResponse.json();
-
-        if (!emailResponse.ok) {
-          console.error(
-            "Order email failed:",
-            emailResult
-          );
-        } else {
-          console.log(
-            "Order email sent:",
-            emailResult
-          );
-        }
-      } catch (emailError) {
-        console.error(
-          "Order email request failed:",
-          emailError
-        );
-      }
-
-      /*
-       * Send admin push notification.
-       */
-      try {
-        const notificationHeaders: HeadersInit = {
-          "Content-Type": "application/json",
-        };
-
-        if (idToken) {
-          notificationHeaders.Authorization =
-            `Bearer ${idToken}`;
-        }
-
-        const notificationResponse =
-          await fetch(
-            "/api/send-order-notification",
-            {
-              method: "POST",
-              headers: notificationHeaders,
-              body: JSON.stringify({
-                orderId,
-              }),
-            }
-          );
-
-        const notificationResult =
-          await notificationResponse.json();
-
-        if (!notificationResponse.ok) {
-          console.error(
-            "Admin notification failed:",
-            notificationResult
-          );
-        } else {
-          console.log(
-            "Admin notification sent:",
-            notificationResult
-          );
-        }
-      } catch (notificationError) {
-        console.error(
-          "Admin notification request failed:",
-          notificationError
-        );
-      }
-
-      clearCart();
-
-      router.push(
-        `/success?orderId=${encodeURIComponent(
-          orderId
-        )}`
-      );
-    } catch (error) {
-      console.error(
-        "Place order error:",
-        error
-      );
-
-      alert(
-        "Order Failed! Please try again."
-      );
-    } finally {
-      setPlacingOrder(false);
     }
-  };
+
+    const orderId = result.orderId;
+
+    // Send order confirmation email.
+    try {
+      await fetch("/api/send-order-email", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          orderId,
+          email: email.trim(),
+        }),
+      });
+    } catch (emailError) {
+      console.error("ORDER EMAIL ERROR:", emailError);
+    }
+
+    // Send admin order notification.
+    try {
+      await fetch("/api/send-order-notification", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          orderId,
+          email: email.trim(),
+        }),
+      });
+    } catch (notificationError) {
+      console.error(
+        "ORDER NOTIFICATION ERROR:",
+        notificationError
+      );
+    }
+
+    window.sessionStorage.removeItem(storageKey);
+
+    clearCart();
+
+    router.push(
+      `/success?orderId=${encodeURIComponent(orderId)}`
+    );
+  } catch (error) {
+    console.error("ORDER PLACEMENT ERROR:", error);
+
+    alert(
+      error instanceof Error
+        ? error.message
+        : "Order Failed! Please try again."
+    );
+  } finally {
+    setPlacingOrder(false);
+  }
+};
+
+if (authLoading) {
+  return (
+    <div className="text-center p-10">
+      Checking authentication...
+    </div>
+  );
+}
 
   return (
     <div className="max-w-5xl mx-auto p-10">

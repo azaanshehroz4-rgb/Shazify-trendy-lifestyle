@@ -14,11 +14,8 @@ import {
   getDocs,
   addDoc,
   serverTimestamp,
-   query,
+  query,
   where,
-  doc,
-deleteDoc,
-updateDoc
 } from "firebase/firestore";
 import { db } from "../../lib/firebase";
 import { useRecentlyViewed } from "../../context/RecentlyViewedContext";
@@ -35,12 +32,7 @@ export default function ProductDetails({
 
  const {
   addToCart,
-  removeFromCart,
-  increaseQuantity,
-  decreaseQuantity,
   clearCart,
-  totalItems,
-  totalPrice,
 } = useCart();
   const {
   addToWishlist,
@@ -127,86 +119,119 @@ const filteredReviews = sortedReviews.filter((review: any) => {
       .includes(searchReview.toLowerCase())
   );
 });
+useEffect(() => {
+  let isActive = true;
 
-
-
-  useEffect(() => {
   const fetchRelatedProducts = async () => {
+    setQuestionsLoading(true);
 
-   if (user?.uid) {
-  const questionsQuery = query(
-    collection(db, "questions"),
-    where("userId", "==", user.uid),
-    where("productId", "==", product.id)
-  );
+    // 1. Fetch user's questions independently
+    try {
+      if (user?.uid) {
+        const questionsQuery = query(
+          collection(db, "questions"),
+          where("userId", "==", user.uid),
+          where("productId", "==", product.id)
+        );
 
-  const questionSnapshot = await getDocs(questionsQuery);
+        const questionSnapshot = await getDocs(questionsQuery);
 
-  const questionData = questionSnapshot.docs.map((doc) => ({
-    id: doc.id,
-    ...doc.data(),
-  }));
+        const questionData = questionSnapshot.docs.map((doc) => ({
+          id: doc.id,
+          ...doc.data(),
+        }));
 
-  setQuestions(questionData);
-} else {
-  setQuestions([]);
-}
+        if (isActive) {
+          setQuestions(questionData);
+        }
+      } else if (isActive) {
+        setQuestions([]);
+      }
+    } catch (error) {
+      console.error("Questions fetch failed:", error);
 
-setQuestionsLoading(false);
- const token = user ? await user.getIdToken() : null;
+      if (isActive) {
+        setQuestions([]);
+      }
+    } finally {
+      if (isActive) {
+        setQuestionsLoading(false);
+      }
+    }
 
-const reviewsResponse = await fetch(
-  `/api/reviews?productId=${encodeURIComponent(product.id)}`,
-  {
-    headers: token
-      ? { Authorization: `Bearer ${token}` }
-      : {},
-  }
-);
+    // 2. Fetch reviews independently
+    try {
+      const token = user ? await user.getIdToken() : null;
 
-const reviewsResult = await reviewsResponse.json();
+      const reviewsResponse = await fetch(
+        `/api/reviews?productId=${encodeURIComponent(product.id)}`,
+        {
+          headers: token
+            ? { Authorization: `Bearer ${token}` }
+            : {},
+        }
+      );
 
-if (!reviewsResponse.ok) {
-  throw new Error(
-    reviewsResult.error || "Failed to load reviews."
-  );
-}
+      const reviewsResult = await reviewsResponse.json();
 
-const reviewData = reviewsResult.reviews || [];
+      if (!reviewsResponse.ok) {
+        throw new Error(
+          reviewsResult.error || "Failed to load reviews."
+        );
+      }
 
-setReviews(reviewData);
+      const reviewData = reviewsResult.reviews || [];
 
-if (reviewData.length > 0) {
-  const total = reviewData.reduce(
-    (sum: number, review: any) => sum + review.rating,
-    0
-  );
+      if (isActive) {
+        setReviews(reviewData);
 
-  setAverageRating(total / reviewData.length);
-} else {
-  setAverageRating(product.rating);
-}
-    const snapshot = await getDocs(collection(db, "products"));
+        if (reviewData.length > 0) {
+          const total = reviewData.reduce(
+            (sum: number, review: any) => sum + review.rating,
+            0
+          );
 
-    const data = snapshot.docs.map((doc) => ({
-      id: doc.id,
-      ...doc.data(),
-    }));
+          setAverageRating(total / reviewData.length);
+        } else {
+          setAverageRating(product.rating);
+        }
+      }
+    } catch (error) {
+      console.error("Reviews fetch failed:", error);
+    }
 
-    const filtered = data.filter((item: any) => {
-   
-  return (
-    item.category === product.category &&
-    item.id !== product.id &&
-    item.stock > 0
-  );
-});
+    // 3. Fetch related products independently
+    try {
+      const snapshot = await getDocs(collection(db, "products"));
 
-    setRelatedProducts(filtered);
+      const data = snapshot.docs.map((doc) => ({
+        id: doc.id,
+        ...doc.data(),
+      }));
+
+      const filtered = data.filter((item: any) => {
+        return (
+          item.category === product.category &&
+          item.id !== product.id &&
+          item.stock > 0
+        );
+      });
+
+      if (isActive) {
+        setRelatedProducts(filtered);
+      }
+    } catch (error) {
+      console.error("Related products fetch failed:", error);
+    }
   };
 
   fetchRelatedProducts();
+
+  return () => {
+    isActive = false;
+  };
 }, [product, user]);
+
 useEffect(() => {
   addRecentlyViewed(product);
 }, [product]);
@@ -306,7 +331,20 @@ if (!refreshResponse.ok) {
   );
 }
 
-setReviews(refreshResult.reviews || []);
+const refreshedReviews = refreshResult.reviews || [];
+
+setReviews(refreshedReviews);
+
+if (refreshedReviews.length > 0) {
+  const total = refreshedReviews.reduce(
+    (sum: number, review: any) => sum + review.rating,
+    0
+  );
+
+  setAverageRating(total / refreshedReviews.length);
+} else {
+  setAverageRating(product.rating);
+}
 
   } catch (error) {
     console.error("Submit review error:", error);
@@ -324,12 +362,16 @@ const handleSubmitQuestion = async () => {
     alert("Please fill all fields.");
     return;
   }
+  if (!user) {
+  alert("Please login to submit a question.");
+  return;
+}
 
   try {
     await addDoc(collection(db, "questions"), {
       productId: product.id,
-      userId: user?.uid,
-      email: user?.email,
+      userId: user.uid,
+      email: user.email,
       name: questionName,
       question: questionText,
       answer: "",
@@ -342,7 +384,13 @@ const handleSubmitQuestion = async () => {
     setQuestionName("");
     setQuestionText("");
 
-    const questionSnapshot = await getDocs(collection(db, "questions"));
+    const questionSnapshot = await getDocs(
+  query(
+    collection(db, "questions"),
+    where("userId", "==", user.uid),
+    where("productId", "==", product.id)
+  )
+);
 
     const questionData = questionSnapshot.docs
       .map((doc) => ({

@@ -65,13 +65,13 @@ export default function AdminBlogPage() {
       return;
     }
 
-    if (user.email !== ADMIN_EMAIL) {
-      router.push("/");
-    }
+  if (user.email !== ADMIN_EMAIL || !user.emailVerified) {
+  router.push("/");
+}
   }, [user, loading, router]);
 
   const loadPosts = async () => {
-    if (!user || user.email !== ADMIN_EMAIL) return;
+   if (!user || user.email !== ADMIN_EMAIL || !user.emailVerified) return;
 
     try {
       setPostsLoading(true);
@@ -101,9 +101,9 @@ export default function AdminBlogPage() {
   };
 
   useEffect(() => {
-    if (!loading && user?.email === ADMIN_EMAIL) {
-      loadPosts();
-    }
+    if (!loading && user?.email === ADMIN_EMAIL && user.emailVerified) {
+  loadPosts();
+}
   }, [user, loading]);
 
   const generateSlug = (value: string) => {
@@ -122,8 +122,8 @@ const handleEditPost = (post: BlogPost) => {
   setExcerpt(post.excerpt || "");
   setCategory(post.category || "Home & Living");
   setFeaturedImage(post.featuredImage || "");
-  setContent(post.content || "");
-  setTags(Array.isArray(post.tags) ? post.tags.join(", ") : "");
+  setContent(post.content || "");setTags(
+  Array.isArray(post.tags) ? post.tags.join(", ") : "");
   setSeoTitle(post.seoTitle || "");
   setSeoDescription(post.seoDescription || "");
   setStatus(post.status || "draft");
@@ -137,7 +137,7 @@ const handleEditPost = (post: BlogPost) => {
 };
 
 const handleTogglePublish = async (post: BlogPost) => {
-  if (!user || user.email !== ADMIN_EMAIL) return;
+ if (!user || user.email !== ADMIN_EMAIL || !user.emailVerified) return;
   if (saving || uploadingImage) return;
 
   setMessage("");
@@ -197,7 +197,7 @@ const handleTogglePublish = async (post: BlogPost) => {
   }
 };
 const handleDeletePost = async (post: BlogPost) => {
-  if (!user || user.email !== ADMIN_EMAIL) return;
+ if (!user || user.email !== ADMIN_EMAIL || !user.emailVerified) return;
   if (saving || uploadingImage) return;
 
   const confirmed = window.confirm(
@@ -261,7 +261,7 @@ const handleDeletePost = async (post: BlogPost) => {
 };
   
 const handleBlogImageUpload = async (file: File) => {
-  if (!user || user.email !== ADMIN_EMAIL) {
+ if (!user || user.email !== ADMIN_EMAIL || !user.emailVerified) {
     setMessage("Unauthorized admin access.");
     return;
   }
@@ -308,12 +308,15 @@ const handleBlogImageUpload = async (file: File) => {
       signature: authData.signature,
     });
 
-    if (!result.url) {
-      throw new Error("ImageKit did not return an image URL.");
-    }
+  if (
+  typeof result.url !== "string" ||
+  !/^https:\/\/ik\.imagekit\.io\/[A-Za-z0-9_-]+\/.+/.test(result.url)
+) {
+  throw new Error("ImageKit returned an invalid image URL.");
+}
 
-    setFeaturedImage(result.url);
-    setMessage("Blog image uploaded successfully!");
+setFeaturedImage(result.url);
+setMessage("Blog image uploaded successfully!");
   } catch (error) {
     console.error("Blog image upload error:", error);
 
@@ -334,7 +337,7 @@ const handleCreatePost = async (
 ) => {
   event.preventDefault();
 
-  if (!user || user.email !== ADMIN_EMAIL) return;
+if (!user || user.email !== ADMIN_EMAIL || !user.emailVerified) return;
   if (saving || uploadingImage) return;
 
   setMessage("");
@@ -414,7 +417,7 @@ const handleCreatePost = async (
 };
 
 
-  if (loading || !user || user.email !== ADMIN_EMAIL) {
+ if (loading || !user || user.email !== ADMIN_EMAIL || !user.emailVerified) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <p className="text-pink-600 font-semibold">
@@ -748,33 +751,34 @@ const handleCreatePost = async (
       </span>
     </div>
 
-    <div className="flex flex-wrap gap-2">
-      <button
-        type="button"
-        onClick={() => handleEditPost(post)}
-        className="px-4 py-2 rounded-lg bg-blue-100 text-blue-700 font-semibold hover:bg-blue-200"
-      >
-        Edit
-      </button>
+  <div className="flex flex-wrap gap-2">
+  <button
+    type="button"
+    onClick={() => handleEditPost(post)}
+    disabled={saving || uploadingImage}
+    className="px-4 py-2 rounded-lg bg-blue-100 text-blue-700 font-semibold hover:bg-blue-200 disabled:opacity-50"
+  >
+    Edit
+  </button>
 
-      <button
-        type="button"
-        onClick={() => handleTogglePublish(post)}
-        disabled={saving}
-        className="px-4 py-2 rounded-lg bg-green-100 text-green-700 font-semibold hover:bg-green-200 disabled:opacity-50"
-      >
-        {post.status === "published" ? "Unpublish" : "Publish"}
-      </button>
+  <button
+    type="button"
+    onClick={() => handleTogglePublish(post)}
+    disabled={saving || uploadingImage}
+    className="px-4 py-2 rounded-lg bg-green-100 text-green-700 font-semibold hover:bg-green-200 disabled:opacity-50"
+  >
+    {post.status === "published" ? "Unpublish" : "Publish"}
+  </button>
 
-      <button
-        type="button"
-        onClick={() => handleDeletePost(post)}
-        disabled={saving}
-        className="px-4 py-2 rounded-lg bg-red-100 text-red-700 font-semibold hover:bg-red-200 disabled:opacity-50"
-      >
-        Delete
-      </button>
-    </div>
+  <button
+    type="button"
+    onClick={() => handleDeletePost(post)}
+    disabled={saving || uploadingImage}
+    className="px-4 py-2 rounded-lg bg-red-100 text-red-700 font-semibold hover:bg-red-200 disabled:opacity-50"
+  >
+    Delete
+  </button>
+</div>
   </div>
 ))}
 

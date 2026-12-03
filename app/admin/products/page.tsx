@@ -40,17 +40,24 @@ useEffect(() => {
     return;
   }
 
-  if (user.email !== ADMIN_EMAIL) {
-    router.push("/");
-  }
+ if (
+  user.email !== ADMIN_EMAIL ||
+  !user.emailVerified
+) {
+  router.push("/");
+}
 }, [user, loading, router]);
 useEffect(() => {
   if (loading) return;
 
-  if (!user || user.email !== ADMIN_EMAIL) {
-    setProductsLoading(false);
-    return;
-  }
+ if (
+  !user ||
+  user.email !== ADMIN_EMAIL ||
+  !user.emailVerified
+) {
+  setProductsLoading(false);
+  return;
+}
 
   const fetchProducts = async () => {
     try {
@@ -152,7 +159,12 @@ useEffect(() => {
 
   fetchProducts();
 }, [user, loading]);
- const handleDelete = async (id: string) => {
+
+const handleDelete = async (id: string) => {
+    if (!/^[A-Za-z0-9_-]{1,150}$/.test(id)) {
+    alert("Invalid product ID.");
+    return;
+  }
   const confirmDelete = window.confirm(
     "Are you sure you want to delete this product?"
   );
@@ -160,16 +172,38 @@ useEffect(() => {
   if (!confirmDelete) return;
 
   try {
+   if (
+  !user ||
+  user.email !== ADMIN_EMAIL ||
+  !user.emailVerified
+) {
+  alert("Verified admin access required.");
+  return;
+}
+
+    const token = await user.getIdToken();
+
+    const response = await fetch(
+      `/api/admin/products/${encodeURIComponent(id)}`,
+      {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(
+        result.message || "Unable to delete product."
+      );
+    }
+
     const deletedProduct = products.find(
       (product) => product.id === id
     );
-
-    const batch = writeBatch(db);
-
-    batch.delete(doc(db, "products", id));
-    batch.delete(doc(db, "privateProductData", id));
-
-    await batch.commit();
 
     await logActivity(
       `Product Deleted: ${
@@ -185,9 +219,15 @@ useEffect(() => {
 
   } catch (error) {
     console.error("Delete product error:", error);
-    alert("Failed to delete product.");
+
+    alert(
+      error instanceof Error
+        ? error.message
+        : "Failed to delete product."
+    );
   }
 };
+
 const filteredProducts = useMemo(() => {
   return products
     .filter((product: any) => {
@@ -262,6 +302,17 @@ const totalPages = Math.ceil(
 useEffect(() => {
   setCurrentPage(1);
 }, [search, categoryFilter, stockFilter, sortOption]);
+if (loading) {
+  return <p className="text-center p-10">Checking admin access...</p>;
+}
+
+if (
+  !user ||
+  user.email !== ADMIN_EMAIL ||
+  !user.emailVerified
+) {
+  return null;
+}
 return (
     <>
       <Navbar />
