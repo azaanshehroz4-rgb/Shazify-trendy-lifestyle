@@ -1,11 +1,8 @@
+
 import { db } from "../../lib/firebase";
 import {
   doc,
   getDoc,
-  collection,
-  getDocs,
-  query,
-  where,
 } from "firebase/firestore";
 import ProductDetails from "./ProductDetailsClient";
 import type { Metadata } from "next";
@@ -108,29 +105,6 @@ export default async function ProductPage({
     return <div>Product not found.</div>;
   }
 
-  // Only fetch reviews for this product
-  const reviewsQuery = query(
-    collection(db, "reviews"),
-    where("productId", "==", id)
-  );
-
-  const reviewSnapshot = await getDocs(reviewsQuery);
-
-  const productReviews = reviewSnapshot.docs.map((reviewDoc) =>
-    reviewDoc.data()
-  );
-
-  const totalReviews = productReviews.length;
-
-  const averageRating =
-    totalReviews > 0
-      ? productReviews.reduce(
-          (sum: number, review: any) =>
-            sum + Number(review.rating || 0),
-          0
-        ) / totalReviews
-      : 0;
-
   const data = docSnap.data();
 
   const product: any = {
@@ -155,37 +129,20 @@ export default async function ProductPage({
 
     image: product.image
       ? [
-          product.image.startsWith("http")
-            ? product.image
-            : `${SITE_URL}${
-                product.image.startsWith("/")
-                  ? product.image
-                  : `/${product.image}`
-              }`,
+          getImageUrl(product.image),
         ]
       : [],
 
-   ...(typeof product.brand === "string" && product.brand.trim()
-  ? {
-      brand: {
-        "@type": "Brand",
-        name: product.brand.trim(),
-      },
-    }
-  : {}),
-    sku: product.id,
-
-    ...(totalReviews > 0
+    ...(typeof product.brand === "string" && product.brand.trim()
       ? {
-          aggregateRating: {
-            "@type": "AggregateRating",
-            ratingValue: Number(averageRating.toFixed(1)),
-            reviewCount: totalReviews,
-            bestRating: 5,
-            worstRating: 1,
+          brand: {
+            "@type": "Brand",
+            name: product.brand.trim(),
           },
         }
       : {}),
+
+    sku: product.id,
 
     // Only Shazify-owned products get a Shazify Offer.
     // Affiliate products do not claim Shazify as their seller.
