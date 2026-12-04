@@ -115,10 +115,13 @@ const handlePlaceOrder = async () => {
         paymentMethod,
         displayCurrency: currency,
         idempotencyKey,
-        cart: cart.map((item) => ({
-          id: item.id,
-          quantity: item.quantity,
-        })),
+       cart: cart.map((item) => ({
+  id: item.id,
+  quantity: item.quantity,
+  ...(item.selectedSize !== undefined
+    ? { selectedSize: item.selectedSize }
+    : {}),
+})),
       }),
     });
 
@@ -453,40 +456,45 @@ if (authLoading) {
               Order Summary
             </h2>
 
-            {cart.map((item) => (
-              <div
-                key={item.id}
-                className="flex items-center gap-4 border-b py-4"
-              >
+           
+{cart.map((item) => (
+  <div
+    key={`${item.id}-${item.selectedSize ?? "default"}`}
+    className="flex items-center gap-4 border-b py-4"
+  >
+    <img
+      src={item.image}
+      alt={item.name}
+      width={80}
+      height={80}
+      className="rounded-lg object-cover"
+    />
 
-                <img
-                  src={item.image}
-                  alt={item.name}
-                  width={80}
-                  height={80}
-                  className="rounded-lg object-cover"
-                />
+    <div className="flex-1">
+      <h3 className="font-semibold">
+        {item.name}
+      </h3>
 
-                <div className="flex-1">
-                  <h3 className="font-semibold">
-                    {item.name}
-                  </h3>
+      {item.selectedSize !== undefined && (
+        <p className="text-gray-600">
+          Size: {item.selectedSize}
+        </p>
+      )}
 
-                  <p className="text-gray-500">
-                    Quantity: {item.quantity}
-                  </p>
-                </div>
+      <p className="text-gray-500">
+        Quantity: {item.quantity}
+      </p>
+    </div>
 
-                <p className="font-bold text-pink-600">
-                  {formatPrice(
-                    item.price *
-                      item.quantity,
-                    currency
-                  )}
-                </p>
+    <p className="font-bold text-pink-600">
+      {formatPrice(
+        item.price * item.quantity,
+        currency
+      )}
+    </p>
+  </div>
+))}
 
-              </div>
-            ))}
 
             <div className="border-t mt-5 pt-5">
 

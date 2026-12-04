@@ -9,13 +9,16 @@ import { db } from "../../../lib/firebase";
 import {
   doc,
   getDoc,
-  writeBatch,
-  deleteField,
 } from "firebase/firestore";
 import { logActivity } from "../../../lib/activityLogger";
 import { useAuth } from "../../../context/AuthContext";
 
 const ADMIN_EMAIL = "shazifyofficial@gmail.com";
+
+type SizeRow = {
+  name: string;
+  stock: string;
+};
 
 function isValidHttpsUrl(value: string): boolean {
   try {
@@ -60,11 +63,18 @@ export default function EditProductPage() {
   const [affiliateLink, setAffiliateLink] = useState("");
   const [stock, setStock] = useState("");
 
+  // Individual size inventory
+  const [sizes, setSizes] = useState<SizeRow[]>([]);
+
   const [isDeal, setIsDeal] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [productFound, setProductFound] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  // --------------------------------
+  // Authentication
+  // --------------------------------
 
   useEffect(() => {
     if (authLoading) return;
@@ -79,7 +89,10 @@ export default function EditProductPage() {
     }
   }, [user, authLoading, router, isVerifiedAdmin]);
 
+  // --------------------------------
   // Fetch Product
+  // --------------------------------
+
   useEffect(() => {
     if (authLoading) return;
 
@@ -99,6 +112,7 @@ export default function EditProductPage() {
     const fetchProduct = async () => {
       try {
         const productRef = doc(db, "products", productId);
+
         const privateProductRef = doc(
           db,
           "privateProductData",
@@ -122,11 +136,13 @@ export default function EditProductPage() {
         setProductFound(true);
 
         setName(data.name || "");
+
         setSku(
           privateProductSnap.data()?.markazSku ||
           data.sku ||
           ""
         );
+
         setCategory(data.category || "");
 
         setImage(data.image || "");
@@ -150,7 +166,28 @@ export default function EditProductPage() {
         setAffiliateLink(data.affiliateLink || "");
         setStock(data.stock?.toString() || "");
 
+        // Load existing size inventory.
+        // Keep malformed entries visible so validation can catch them
+        // instead of silently discarding existing data.
+        if (Array.isArray(data.sizes)) {
+          setSizes(
+            data.sizes.map((size: any) => ({
+              name:
+                typeof size?.name === "string"
+                  ? size.name
+                  : "",
+              stock:
+                size?.stock === undefined || size?.stock === null
+                  ? ""
+                  : String(size.stock),
+            }))
+          );
+        } else {
+          setSizes([]);
+        }
+
         setIsDeal(data.isDeal === true);
+
       } catch (error) {
         console.error("FETCH PRODUCT ERROR:", error);
         alert("Unable to load product information.");
@@ -168,6 +205,62 @@ export default function EditProductPage() {
     };
   }, [productId, authLoading, isVerifiedAdmin]);
 
+  // --------------------------------
+  // Size Management
+  // --------------------------------
+
+  const addSize = () => {
+    if (sizes.length >= 50) {
+      alert("You can add a maximum of 50 sizes.");
+      return;
+    }
+
+    setSizes((prev) => [
+      ...prev,
+      { name: "", stock: "0" },
+    ]);
+  };
+
+  const updateSize = (
+    index: number,
+    field: keyof SizeRow,
+    value: string
+  ) => {
+    setSizes((prev) =>
+      prev.map((size, i) =>
+        i === index
+          ? { ...size, [field]: value }
+          : size
+      )
+    );
+  };
+
+  const removeSize = (index: number) => {
+    setSizes((prev) =>
+      prev.filter((_, i) => i !== index)
+    );
+  };
+
+  const totalSizeStock = sizes.reduce(
+    (total, size) => {
+      const quantity = Number(size.stock);
+
+      return (
+        total +
+        (
+          Number.isSafeInteger(quantity) && quantity >= 0
+            ? quantity
+            : 0
+        )
+      );
+    },
+    0
+  );
+
+  // --------------------------------
+  // Activity Logging
+  // --------------------------------
+
   // Activity logging should not affect product update success.
   const recordActivity = async (message: string) => {
     try {
@@ -177,7 +270,10 @@ export default function EditProductPage() {
     }
   };
 
+  // --------------------------------
   // Update Image
+  // --------------------------------
+
   const handleImageChange = (index: number, value: string) => {
     setImages((prevImages) => {
       const updatedImages = [...prevImages];
@@ -186,7 +282,10 @@ export default function EditProductPage() {
     });
   };
 
+  // --------------------------------
   // Add Image Field
+  // --------------------------------
+
   const handleAddImage = () => {
     if (images.length >= 4) {
       alert("You can add maximum 4 images.");
@@ -196,188 +295,270 @@ export default function EditProductPage() {
     setImages((prevImages) => [...prevImages, ""]);
   };
 
+  // --------------------------------
   // Remove Image
+  // --------------------------------
+
   const handleRemoveImage = (index: number) => {
     setImages((prevImages) =>
       prevImages.filter((_, imageIndex) => imageIndex !== index)
     );
   };
 
+  // --------------------------------
   // Update Product
-  const handleUpdateProduct = async () => {
-    if (saving) return;
+  // --------------------------------
 
-    if (authLoading || !isVerifiedAdmin) {
-      alert("Verified admin access required.");
+const handleUpdateProduct = async () => {
+  if (saving) return;
+
+  if (authLoading || !isVerifiedAdmin || !user) {
+    alert("Verified admin access required.");
+    return;
+  }
+
+  if (!productId) {
+    alert("Invalid product ID.");
+    return;
+  }
+
+  if (!name.trim()) {
+    alert("Please enter product name.");
+    return;
+  }
+
+  if (!category.trim()) {
+    alert("Please enter product category.");
+    return;
+  }
+
+  const numericPrice = Number(price);
+  const numericOldPrice =
+    oldPrice.trim() === "" ? null : Number(oldPrice);
+  const numericRating = Number(rating);
+
+  if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
+    alert("Please enter a valid product price.");
+    return;
+  }
+
+  if (
+    numericOldPrice !== null &&
+    (!Number.isFinite(numericOldPrice) || numericOldPrice <= 0)
+  ) {
+    alert("Please enter a valid old price.");
+    return;
+  }
+
+  if (
+    !Number.isFinite(numericRating) ||
+    numericRating < 1 ||
+    numericRating > 5
+  ) {
+    alert("Rating must be between 1 and 5.");
+    return;
+  }
+
+  // Validate sizes or normal stock.
+  let cleanSizes: { name: string; stock: number }[] = [];
+  let finalStock = 0;
+
+  if (sizes.length > 0) {
+    if (sizes.length > 50) {
+      alert("You can add a maximum of 50 sizes.");
       return;
     }
 
-    if (!productId) {
-      alert("Invalid product ID.");
+    const normalizedNames = sizes.map((size) =>
+      size.name.trim().toLowerCase()
+    );
+
+    if (normalizedNames.some((sizeName) => !sizeName)) {
+      alert("Please enter a name for every size.");
       return;
     }
 
-    if (!name.trim()) {
-      alert("Please enter product name.");
+    if (normalizedNames.some((sizeName) => sizeName.length > 30)) {
+      alert("Size names cannot exceed 30 characters.");
       return;
     }
 
-    if (!category.trim()) {
-      alert("Please enter product category.");
+    if (
+      new Set(normalizedNames).size !== normalizedNames.length
+    ) {
+      alert("Duplicate sizes are not allowed.");
       return;
     }
 
-    const numericPrice = Number(price);
-    const numericOldPrice = oldPrice.trim() === "" ? null : Number(oldPrice);
-    const numericRating = Number(rating);
+    const invalidQuantity = sizes.some((size) => {
+      const quantity = Number(size.stock);
+
+      return (
+        size.stock.trim() === "" ||
+        !Number.isSafeInteger(quantity) ||
+        quantity < 0
+      );
+    });
+
+    if (invalidQuantity) {
+      alert(
+        "Every size must have a valid whole-number stock quantity (0 or more)."
+      );
+      return;
+    }
+
+    cleanSizes = sizes.map((size) => ({
+      name: size.name.trim(),
+      stock: Number(size.stock),
+    }));
+
+    finalStock = cleanSizes.reduce(
+      (total, size) => total + size.stock,
+      0
+    );
+
+    if (!Number.isSafeInteger(finalStock)) {
+      alert("Total size stock is too large.");
+      return;
+    }
+  } else {
     const numericStock = Number(stock);
 
-    if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
-      alert("Please enter a valid product price.");
-      return;
-    }
-
     if (
-      numericOldPrice !== null &&
-      (!Number.isFinite(numericOldPrice) || numericOldPrice <= 0)
-    ) {
-      alert("Please enter a valid old price.");
-      return;
-    }
-
-    if (
-      !Number.isFinite(numericRating) ||
-      numericRating < 1 ||
-      numericRating > 5
-    ) {
-      alert("Rating must be between 1 and 5.");
-      return;
-    }
-
-    if (
-      !Number.isInteger(numericStock) ||
+      stock.trim() === "" ||
+      !Number.isSafeInteger(numericStock) ||
       numericStock < 0
     ) {
       alert("Stock must be a valid non-negative whole number.");
       return;
     }
 
-    const cleanImages = images
-      .map((img) => img.trim())
-      .filter((img) => img !== "");
+    finalStock = numericStock;
+  }
 
-    if (cleanImages.length > 4) {
-      alert("You can keep maximum 4 product images.");
-      return;
-    }
+  // Validate images.
+  const cleanImages = images
+    .map((img) => img.trim())
+    .filter((img) => img !== "");
 
-    if (cleanImages.some((img) => !isValidHttpsUrl(img))) {
-      alert("All product images must be valid HTTPS URLs.");
-      return;
-    }
+  if (cleanImages.length > 4) {
+    alert("You can keep maximum 4 product images.");
+    return;
+  }
 
-    const mainImage = cleanImages[0] || image.trim();
+  if (cleanImages.some((img) => !isValidHttpsUrl(img))) {
+    alert("All product images must be valid HTTPS URLs.");
+    return;
+  }
 
-    if (!mainImage || !isValidHttpsUrl(mainImage)) {
-      alert("Please provide a valid HTTPS main product image URL.");
-      return;
-    }
+  const mainImage = cleanImages[0] || image.trim();
 
-    const cleanAffiliateLink = affiliateLink.trim();
+  if (!mainImage || !isValidHttpsUrl(mainImage)) {
+    alert("Please provide a valid HTTPS main product image URL.");
+    return;
+  }
 
-    if (
-      cleanAffiliateLink &&
-      !isValidHttpsUrl(cleanAffiliateLink)
-    ) {
-      alert("Affiliate link must be a valid HTTPS URL.");
-      return;
-    }
+  // Validate affiliate link.
+  const cleanAffiliateLink = affiliateLink.trim();
 
-    if (sku.trim().length > 100) {
-      alert("Markaz SKU cannot exceed 100 characters.");
-      return;
-    }
+  if (
+    cleanAffiliateLink &&
+    !isValidHttpsUrl(cleanAffiliateLink)
+  ) {
+    alert("Affiliate link must be a valid HTTPS URL.");
+    return;
+  }
 
-    setSaving(true);
+  // Validate Markaz SKU.
+  if (sku.trim().length > 100) {
+    alert("Markaz SKU cannot exceed 100 characters.");
+    return;
+  }
+
+  setSaving(true);
+
+  try {
+    // Get a fresh Firebase ID token.
+    const token = await user.getIdToken(true);
+
+    const response = await fetch(
+      `/api/admin/products/${encodeURIComponent(productId)}`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          name: name.trim(),
+          category: category.trim(),
+
+          image: mainImage,
+          images: cleanImages,
+
+          price: numericPrice,
+          oldPrice: numericOldPrice,
+          rating: numericRating,
+
+          stock: finalStock,
+          sizes: cleanSizes,
+
+          description: description.trim(),
+
+          pinterestTitle: pinterestTitle.trim(),
+          pinterestDescription: pinterestDescription.trim(),
+
+          affiliateLink: cleanAffiliateLink,
+
+          isDeal,
+
+          sku: sku.trim().toUpperCase(),
+        }),
+      }
+    );
+
+    let result: {
+      success?: boolean;
+      message?: string;
+    };
 
     try {
-      const productRef = doc(db, "products", productId);
-
-      const privateProductRef = doc(
-        db,
-        "privateProductData",
-        productId
-      );
-
-      // Confirm product still exists before updating.
-      const productSnap = await getDoc(productRef);
-
-      if (!productSnap.exists()) {
-        throw new Error("Product no longer exists.");
-      }
-
-      const batch = writeBatch(db);
-
-      // Update public product.
-      // Markaz SKU remains private.
-      batch.update(productRef, {
-        name: name.trim(),
-        category: category.trim(),
-
-        image: mainImage,
-        images: cleanImages,
-
-        price: numericPrice,
-        oldPrice: numericOldPrice,
-        rating: numericRating,
-        stock: numericStock,
-
-        description: description.trim(),
-
-        pinterestTitle: pinterestTitle.trim(),
-        pinterestDescription: pinterestDescription.trim(),
-
-        affiliateLink: cleanAffiliateLink,
-
-        isDeal,
-        updatedAt: new Date(),
-
-        sku: deleteField(),
-      });
-
-      // Save Markaz SKU privately.
-      batch.set(
-        privateProductRef,
-        {
-          shazifyProductId: productId,
-          markazSku: sku.trim().toUpperCase() || null,
-          updatedAt: new Date(),
-        },
-        { merge: true }
-      );
-
-      // Commit both changes together.
-      await batch.commit();
-
-      await recordActivity(`Product Updated: ${name.trim()}`);
-
-      alert("Product Updated Successfully!");
-
-      router.push("/admin/products");
-    } catch (error) {
-      console.error("Update product error:", error);
-
-      alert(
-        error instanceof Error
-          ? error.message
-          : "Failed to update product."
-      );
-    } finally {
-      setSaving(false);
+      result = await response.json();
+    } catch {
+      throw new Error("Invalid server response.");
     }
-  };
 
-  // UI guards
+    if (!response.ok || result.success !== true) {
+      throw new Error(
+        result.message || "Failed to update product."
+      );
+    }
+
+    await recordActivity(
+      `Product Updated: ${name.trim()}`
+    );
+
+    alert("Product Updated Successfully!");
+
+    router.push("/admin/products");
+  } catch (error) {
+    console.error("Update product error:", error);
+
+    alert(
+      error instanceof Error
+        ? error.message
+        : "Failed to update product."
+    );
+  } finally {
+    setSaving(false);
+  }
+};
+
+ 
+  // --------------------------------
+  // UI Guards
+  // --------------------------------
+
   if (authLoading || loading) {
     return (
       <p className="text-center p-10">
@@ -406,18 +587,25 @@ export default function EditProductPage() {
     );
   }
 
+  // --------------------------------
+  // UI
+  // --------------------------------
+
   return (
     <>
       <Navbar />
 
       <div className="max-w-3xl mx-auto p-10">
         <div className="bg-white rounded-2xl shadow-lg p-8">
+
           <h1 className="text-4xl font-bold text-pink-600 mb-8">
             Edit Product
           </h1>
 
           <div className="space-y-5">
+
             {/* Product Name */}
+
             <input
               type="text"
               placeholder="Product Name"
@@ -427,6 +615,7 @@ export default function EditProductPage() {
             />
 
             {/* Markaz SKU */}
+
             <div>
               <label className="block font-semibold mb-2">
                 Markaz SKU Code
@@ -442,6 +631,7 @@ export default function EditProductPage() {
             </div>
 
             {/* Category */}
+
             <input
               type="text"
               placeholder="Category"
@@ -451,7 +641,9 @@ export default function EditProductPage() {
             />
 
             {/* Product Images */}
+
             <div className="border rounded-xl p-5">
+
               <h2 className="font-bold text-xl mb-2">
                 Product Images
               </h2>
@@ -463,6 +655,7 @@ export default function EditProductPage() {
 
               {images.map((img, index) => (
                 <div key={index} className="mb-5">
+
                   <label className="block font-semibold mb-2">
                     {index === 0
                       ? "Main Product Image"
@@ -470,6 +663,7 @@ export default function EditProductPage() {
                   </label>
 
                   <div className="flex gap-3">
+
                     <input
                       type="text"
                       value={img}
@@ -489,6 +683,7 @@ export default function EditProductPage() {
                         Remove
                       </button>
                     )}
+
                   </div>
 
                   {img && (
@@ -500,8 +695,10 @@ export default function EditProductPage() {
                       />
                     </div>
                   )}
+
                 </div>
               ))}
+
               {images.length < 4 && (
                 <button
                   type="button"
@@ -511,9 +708,11 @@ export default function EditProductPage() {
                   + Add Another Image
                 </button>
               )}
+
             </div>
 
             {/* Price */}
+
             <input
               type="number"
               placeholder="Price"
@@ -525,6 +724,7 @@ export default function EditProductPage() {
             />
 
             {/* Old Price */}
+
             <input
               type="number"
               placeholder="Old Price"
@@ -536,6 +736,7 @@ export default function EditProductPage() {
             />
 
             {/* Rating */}
+
             <input
               type="number"
               placeholder="Rating"
@@ -547,18 +748,142 @@ export default function EditProductPage() {
               className="w-full border p-3 rounded-lg"
             />
 
-            {/* Stock */}
-            <input
-              type="number"
-              placeholder="Stock"
-              min="0"
-              step="1"
-              value={stock}
-              onChange={(e) => setStock(e.target.value)}
-              className="w-full border p-3 rounded-lg"
-            />
+            {/* Size-wise Inventory */}
+
+            <div className="border rounded-xl p-5">
+
+              <h2 className="font-bold text-xl mb-2">
+                Product Sizes & Individual Stock
+              </h2>
+
+              <p className="text-sm text-gray-600 mb-4">
+                Add sizes for products such as shoes and clothes.
+                Each size has its own stock quantity. Leave this section
+                empty for products that do not have sizes.
+              </p>
+
+              {sizes.length > 0 && (
+                <div className="space-y-3 mb-4">
+
+                  {sizes.map((size, index) => (
+                    <div
+                      key={index}
+                      className="grid grid-cols-12 gap-2 items-center"
+                    >
+
+                      <div className="col-span-5">
+
+                        <label className="block text-sm font-medium mb-1">
+                          Size
+                        </label>
+
+                        <input
+                          type="text"
+                          placeholder="e.g. 39, S, XL"
+                          value={size.name}
+                          disabled={saving}
+                          onChange={(e) =>
+                            updateSize(index, "name", e.target.value)
+                          }
+                          maxLength={30}
+                          className="w-full border p-2 rounded-lg"
+                        />
+
+                      </div>
+
+                      <div className="col-span-5">
+
+                        <label className="block text-sm font-medium mb-1">
+                          Quantity
+                        </label>
+
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          placeholder="Stock"
+                          value={size.stock}
+                          disabled={saving}
+                          onChange={(e) =>
+                            updateSize(index, "stock", e.target.value)
+                          }
+                          className="w-full border p-2 rounded-lg"
+                        />
+
+                      </div>
+
+                      <div className="col-span-2 pt-5">
+
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => removeSize(index)}
+                          className="w-full bg-red-100 text-red-600 py-2 rounded-lg hover:bg-red-200 disabled:opacity-50"
+                        >
+                          Remove
+                        </button>
+
+                      </div>
+
+                    </div>
+                  ))}
+
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={saving || sizes.length >= 50}
+                onClick={addSize}
+                className="bg-pink-100 text-pink-700 px-4 py-2 rounded-lg font-semibold hover:bg-pink-200 disabled:opacity-50"
+              >
+                + Add Size
+              </button>
+
+              {sizes.length > 0 && (
+                <div className="mt-4 bg-gray-50 rounded-lg p-4">
+
+                  <p className="font-semibold">
+                    Total Available Stock: {totalSizeStock}
+                  </p>
+
+                  <p className="text-xs text-gray-500 mt-1">
+                    Total stock is calculated automatically from all size quantities.
+                  </p>
+
+                </div>
+              )}
+
+            </div>
+
+            {/* Normal Stock - only when no sizes are configured */}
+
+            {sizes.length === 0 && (
+              <div>
+
+                <label className="block font-semibold mb-2">
+                  Stock Quantity
+                </label>
+
+                <input
+                  type="number"
+                  placeholder="Stock"
+                  min="0"
+                  step="1"
+                  value={stock}
+                  onChange={(e) => setStock(e.target.value)}
+                  className="w-full border p-3 rounded-lg"
+                />
+
+                <p className="text-sm text-gray-500 mt-1">
+                  Use this field for products that do not have separate sizes.
+                </p>
+
+              </div>
+            )}
 
             {/* Description */}
+
             <textarea
               placeholder="Product Description"
               value={description}
@@ -567,7 +892,9 @@ export default function EditProductPage() {
             />
 
             {/* Pinterest Title */}
+
             <div>
+
               <label className="block font-semibold mb-2">
                 Pinterest Title
               </label>
@@ -579,10 +906,13 @@ export default function EditProductPage() {
                 placeholder="Best Wireless Headphones Under $100 | Shazify"
                 className="w-full border rounded-xl p-3"
               />
+
             </div>
 
             {/* Pinterest Description */}
+
             <div>
+
               <label className="block font-semibold mb-2">
                 Pinterest Description
               </label>
@@ -595,10 +925,13 @@ export default function EditProductPage() {
                 placeholder="Write SEO-friendly Pinterest description..."
                 className="w-full border rounded-xl p-3 h-32"
               />
+
             </div>
 
             {/* Affiliate Link */}
+
             <div>
+
               <label className="block font-semibold mb-2">
                 AliExpress Affiliate Link
               </label>
@@ -610,11 +943,15 @@ export default function EditProductPage() {
                 placeholder="https://s.click.aliexpress.com/..."
                 className="w-full border rounded-xl p-3"
               />
+
             </div>
 
             {/* Deals */}
+
             <div className="border rounded-xl p-4">
+
               <label className="flex items-center gap-3 cursor-pointer">
+
                 <input
                   type="checkbox"
                   checked={isDeal}
@@ -625,14 +962,17 @@ export default function EditProductPage() {
                 <span className="font-semibold">
                   🔥 Add this product to Deals
                 </span>
+
               </label>
 
               <p className="text-sm text-gray-500 mt-2 ml-8">
                 Checked = product appears on the Deals page.
               </p>
+
             </div>
 
             {/* Update */}
+
             <button
               type="button"
               onClick={handleUpdateProduct}
@@ -641,6 +981,7 @@ export default function EditProductPage() {
             >
               {saving ? "Updating Product..." : "Update Product"}
             </button>
+
           </div>
         </div>
       </div>

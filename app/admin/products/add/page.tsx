@@ -1,3 +1,4 @@
+
 "use client";
 
 import Navbar from "../../../components/Navbar";
@@ -10,6 +11,11 @@ import { useAuth } from "../../../context/AuthContext";
 import { useEffect, useState, useRef } from "react";
 import { logActivity } from "../../../lib/activityLogger";
 
+type SizeRow = {
+  name: string;
+  stock: string;
+};
+
 export default function AddProductPage() {
   const router = useRouter();
   const { user, loading } = useAuth();
@@ -19,6 +25,9 @@ export default function AddProductPage() {
   const [name, setName] = useState("");
   const [sku, setSku] = useState("");
   const [category, setCategory] = useState("");
+
+  // Individual size inventory
+  const [sizes, setSizes] = useState<SizeRow[]>([]);
 
   // Prices are entered in PKR
   const [price, setPrice] = useState("");
@@ -69,55 +78,105 @@ export default function AddProductPage() {
   }, [user, loading, router]);
 
   // --------------------------------
+  // Size Management
+  // --------------------------------
+
+  const addSize = () => {
+    if (sizes.length >= 50) {
+      alert("You can add a maximum of 50 sizes.");
+      return;
+    }
+
+    setSizes((prev) => [
+      ...prev,
+      { name: "", stock: "0" },
+    ]);
+  };
+
+  const updateSize = (
+    index: number,
+    field: keyof SizeRow,
+    value: string
+  ) => {
+    setSizes((prev) =>
+      prev.map((size, i) =>
+        i === index
+          ? { ...size, [field]: value }
+          : size
+      )
+    );
+  };
+
+  const removeSize = (index: number) => {
+    setSizes((prev) =>
+      prev.filter((_, i) => i !== index)
+    );
+  };
+
+  const totalSizeStock = sizes.reduce(
+    (total, size) => {
+      const quantity = Number(size.stock);
+
+      return total +
+        (Number.isSafeInteger(quantity) && quantity >= 0
+          ? quantity
+          : 0);
+    },
+    0
+  );
+
+  // --------------------------------
   // Image Selection
   // --------------------------------
-const handleImageUpload = async (
-  index: number,
-  file: File
-) => {
-  try {
-    setUploading(true);
 
-    // Get secure authentication parameters from our server
-    const authResponse = await fetch("/api/imagekit/auth");
+  const handleImageUpload = async (
+    index: number,
+    file: File
+  ) => {
+    try {
+      setUploading(true);
 
-    if (!authResponse.ok) {
-      throw new Error("Failed to get ImageKit authentication.");
+      // Get secure authentication parameters from our server
+      const authResponse = await fetch("/api/imagekit/auth");
+
+      if (!authResponse.ok) {
+        throw new Error("Failed to get ImageKit authentication.");
+      }
+
+      const authData = await authResponse.json();
+
+      // Upload image to ImageKit
+      const result = await upload({
+        file,
+        fileName: `${Date.now()}-${file.name}`,
+        folder: "/shazify/products",
+
+        publicKey: process.env.NEXT_PUBLIC_IMAGEKIT_PUBLIC_KEY!,
+
+        token: authData.token,
+        expire: authData.expire,
+        signature: authData.signature,
+      });
+
+      if (!result.url) {
+        throw new Error("ImageKit did not return an image URL.");
+      }
+
+      // Save uploaded URL in the selected image slot
+      setImages((prev) => {
+        const updated = [...prev];
+        updated[index] = result.url!;
+        return updated;
+      });
+
+    } catch (error) {
+      console.error("Image upload error:", error);
+      alert("Image upload failed. Please try again.");
+    } finally {
+      setUploading(false);
     }
+  };
 
-    const authData = await authResponse.json();
-
-    // Upload image to ImageKit
-    const result = await upload({
-      file,
-      fileName: `${Date.now()}-${file.name}`,
-      folder: "/shazify/products",
-
-      publicKey: process.env.NEXT_PUBLIC_IMAGEKIT_PUBLIC_KEY!,
-
-      token: authData.token,
-      expire: authData.expire,
-      signature: authData.signature,
-    });
-
-    if (!result.url) {
-      throw new Error("ImageKit did not return an image URL.");
-    }
-
-    // Save uploaded URL in the selected image slot
-    setImages((prev) => {
-      const updated = [...prev];
-      updated[index] = result.url!;
-      return updated;
-    });
-
-  } catch (error) {
-    console.error("Image upload error:", error);
-    alert("Image upload failed. Please try again.");
-  } finally {
-    setUploading(false);
-  }
-};
   // --------------------------------
   // Add Product
   // --------------------------------
@@ -127,10 +186,11 @@ const handleImageUpload = async (
     if (submittingRef.current) {
       return;
     }
-      if (uploading) {
-    alert("Please wait until image upload finishes.");
-    return;
-  }
+
+    if (uploading) {
+      alert("Please wait until image upload finishes.");
+      return;
+    }
 
     // --------------------------------
     // Basic validation
@@ -146,35 +206,127 @@ const handleImageUpload = async (
       return;
     }
 
-    if (!price || Number(price) <= 0) {
+    if (
+      !price.trim() ||
+      !Number.isFinite(Number(price)) ||
+      Number(price) <= 0
+    ) {
       alert("Please enter a valid product price in PKR.");
       return;
     }
 
-    if (!oldPrice || Number(oldPrice) <= 0) {
+    if (
+      !oldPrice.trim() ||
+      !Number.isFinite(Number(oldPrice)) ||
+      Number(oldPrice) <= 0
+    ) {
       alert("Please enter a valid old price in PKR.");
       return;
     }
 
     if (Number(oldPrice) < Number(price)) {
-      alert("Old price should be greater than or equal to the current price.");
+      alert(
+        "Old price should be greater than or equal to the current price."
+      );
       return;
     }
 
-    if (!rating || Number(rating) < 1 || Number(rating) > 5) {
+    if (
+      !rating.trim() ||
+      !Number.isFinite(Number(rating)) ||
+      Number(rating) < 1 ||
+      Number(rating) > 5
+    ) {
       alert("Rating must be between 1 and 5.");
       return;
     }
 
-    if (!stock || Number(stock) < 0) {
-      alert("Please enter valid stock quantity.");
-      return;
-     
+    // --------------------------------
+    // Validate size inventory OR normal stock
+    // --------------------------------
+
+    let cleanSizes: { name: string; stock: number }[] = [];
+    let finalStock = 0;
+
+    if (sizes.length > 0) {
+      if (sizes.length > 50) {
+        alert("You can add a maximum of 50 sizes.");
+        return;
+      }
+
+      const normalizedNames = sizes.map((size) =>
+        size.name.trim().toLowerCase()
+      );
+
+      if (normalizedNames.some((sizeName) => !sizeName)) {
+        alert("Please enter a name for every size.");
+        return;
+      }
+
+      if (normalizedNames.some((sizeName) => sizeName.length > 30)) {
+        alert("Size names cannot be longer than 30 characters.");
+        return;
+      }
+
+      if (
+        new Set(normalizedNames).size !== normalizedNames.length
+      ) {
+        alert("Duplicate sizes are not allowed.");
+        return;
+      }
+
+      const invalidQuantity = sizes.some((size) => {
+        const quantity = Number(size.stock);
+
+        return (
+          size.stock.trim() === "" ||
+          !Number.isSafeInteger(quantity) ||
+          quantity < 0
+        );
+      });
+
+      if (invalidQuantity) {
+        alert(
+          "Every size must have a valid whole-number stock quantity (0 or more)."
+        );
+        return;
+      }
+
+      cleanSizes = sizes.map((size) => ({
+        name: size.name.trim(),
+        stock: Number(size.stock),
+      }));
+
+      finalStock = cleanSizes.reduce(
+        (total, size) => total + size.stock,
+        0
+      );
+
+      if (!Number.isSafeInteger(finalStock)) {
+        alert("Total size stock is too large.");
+        return;
+      }
+
+    } else {
+      if (
+        !stock.trim() ||
+        !Number.isSafeInteger(Number(stock)) ||
+        Number(stock) < 0
+      ) {
+        alert("Please enter a valid whole-number stock quantity.");
+        return;
+      }
+
+      finalStock = Number(stock);
     }
-   if (weight && Number(weight) <= 0) {
-  alert("Product weight must be greater than 0 kg.");
-  return;
-}
+
+    if (weight && (
+      !Number.isFinite(Number(weight)) ||
+      Number(weight) <= 0
+    )) {
+      alert("Product weight must be greater than 0 kg.");
+      return;
+    }
 
     // Remove empty image slots
     const cleanImages = images
@@ -186,72 +338,78 @@ const handleImageUpload = async (
       return;
     }
 
-   
-      submittingRef.current = true;
-       try {
+    submittingRef.current = true;
+
+    try {
       setUploading(true);
 
       // --------------------------------
       // Save Product
       // --------------------------------
 
-    
       // Generate Shazify Product ID
-const productRef = doc(collection(db, "products"));
+      const productRef = doc(collection(db, "products"));
 
-// Private Markaz SKU document
-const privateProductRef = doc(
-  db,
-  "privateProductData",
-  productRef.id
-);
+      // Private Markaz SKU document
+      const privateProductRef = doc(
+        db,
+        "privateProductData",
+        productRef.id
+      );
 
-// Create atomic batch
-const batch = writeBatch(db);
+      // Create atomic batch
+      const batch = writeBatch(db);
 
-// Public product data
-// IMPORTANT: Markaz SKU is NOT included here.
-batch.set(productRef, {
-  name: name.trim(),
-  category: category.trim(),
+      // Public product data
+      // IMPORTANT: Markaz SKU is NOT included here.
+      batch.set(productRef, {
+        name: name.trim(),
+        category: category.trim(),
 
-  // Main image
-  image: cleanImages[0],
+        // Main image
+        image: cleanImages[0],
 
-  // All product images
-  images: cleanImages,
+        // All product images
+        images: cleanImages,
 
-  price: Number(price),
-  oldPrice: Number(oldPrice),
-  currency: "PKR",
+        price: Number(price),
+        oldPrice: Number(oldPrice),
+        currency: "PKR",
 
-  weight: weight.trim() ? Number(weight) : null,
+        weight: weight.trim() ? Number(weight) : null,
 
-  rating: Number(rating),
-  stock: Number(stock),
+        rating: Number(rating),
 
-  description: description.trim(),
+        // Overall stock:
+        // For sized products, this is the sum of all size quantities.
+        // For normal products, this is the manually entered stock.
+        stock: finalStock,
 
-  pinterestTitle: pinterestTitle.trim(),
-  pinterestDescription: pinterestDescription.trim(),
+        // Individual size inventory
+        sizes: cleanSizes,
 
-  affiliateLink: affiliateLink.trim(),
+        description: description.trim(),
 
-  isDeal,
+        pinterestTitle: pinterestTitle.trim(),
+        pinterestDescription: pinterestDescription.trim(),
 
-  createdAt: new Date(),
-  updatedAt: new Date(),
-});
+        affiliateLink: affiliateLink.trim(),
 
-// Private data: Admin only
-batch.set(privateProductRef, {
-  shazifyProductId: productRef.id,
-  markazSku: sku.trim().toUpperCase() || null,
-  updatedAt: new Date(),
-});
+        isDeal,
 
-// Save both documents together
-await batch.commit();
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      // Private data: Admin only
+      batch.set(privateProductRef, {
+        shazifyProductId: productRef.id,
+        markazSku: sku.trim().toUpperCase() || null,
+        updatedAt: new Date(),
+      });
+
+      // Save both documents together
+      await batch.commit();
 
       await logActivity(`Product Added: ${name}`);
 
@@ -297,25 +455,26 @@ await batch.commit();
               onChange={(e) => setName(e.target.value)}
               className="w-full border p-3 rounded-lg"
             />
+
             {/* Markaz SKU */}
 
-<div>
-  <label className="block font-semibold mb-2">
-    Markaz SKU Code
-  </label>
+            <div>
+              <label className="block font-semibold mb-2">
+                Markaz SKU Code
+              </label>
 
-  <input
-    type="text"
-    placeholder="Enter Markaz SKU (Example: 123456789)"
-    value={sku}
-    onChange={(e) => setSku(e.target.value.toUpperCase())}
-    className="w-full border p-3 rounded-lg"
-  />
+              <input
+                type="text"
+                placeholder="Enter Markaz SKU (Example: 123456789)"
+                value={sku}
+                onChange={(e) => setSku(e.target.value.toUpperCase())}
+                className="w-full border p-3 rounded-lg"
+              />
 
-  <p className="text-sm text-gray-500 mt-1">
-    Enter the original SKU code from Markaz.
-  </p>
-</div>
+              <p className="text-sm text-gray-500 mt-1">
+                Enter the original SKU code from Markaz.
+              </p>
+            </div>
 
             {/* Category */}
 
@@ -326,119 +485,121 @@ await batch.commit();
               onChange={(e) => setCategory(e.target.value)}
               className="w-full border p-3 rounded-lg"
             />
-{/* Product Images */}
 
-<div className="border rounded-xl p-5">
+            {/* Product Images */}
 
-  <h2 className="font-bold text-xl mb-2">
-    Product Images
-  </h2>
+            <div className="border rounded-xl p-5">
 
-  <p className="text-gray-500 text-sm mb-5">
-    Upload up to 4 product images. The first image will be the main product image.
-  </p>
+              <h2 className="font-bold text-xl mb-2">
+                Product Images
+              </h2>
 
-  {images.map((img, index) => (
-    <div key={index} className="mb-6">
+              <p className="text-gray-500 text-sm mb-5">
+                Upload up to 4 product images. The first image will be the main product image.
+              </p>
 
-      <label className="block font-semibold mb-2">
-        {index === 0
-          ? "Main Product Image"
-          : `Product Image ${index + 1}`}
-      </label>
+              {images.map((img, index) => (
+                <div key={index} className="mb-6">
 
-      <input
-        type="file"
-        accept="image/*"
-        disabled={uploading}
-        onChange={(e) => {
-          const file = e.target.files?.[0];
+                  <label className="block font-semibold mb-2">
+                    {index === 0
+                      ? "Main Product Image"
+                      : `Product Image ${index + 1}`}
+                  </label>
 
-          if (file) {
-            handleImageUpload(index, file);
-          }
-        }}
-        className="w-full border p-3 rounded-lg"
-      />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={uploading}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
 
-      {img && (
-        <div className="mt-3">
+                      if (file) {
+                        handleImageUpload(index, file);
+                      }
+                    }}
+                    className="w-full border p-3 rounded-lg"
+                  />
 
-          <img
-            src={img}
-            alt={`Product image ${index + 1}`}
-            className="w-32 h-32 object-cover rounded-lg border"
-          />
+                  {img && (
+                    <div className="mt-3">
+                      <img
+                        src={img}
+                        alt={`Product image ${index + 1}`}
+                        className="w-32 h-32 object-cover rounded-lg border"
+                      />
+                    </div>
+                  )}
 
-        </div>
-      )}
+                </div>
+              ))}
 
-    </div>
-  ))}
+            </div>
 
-</div>
-{/* Price */}
+            {/* Price */}
 
-<div>
-  <label className="block font-semibold mb-2">
-    Price (PKR)
-  </label>
+            <div>
+              <label className="block font-semibold mb-2">
+                Price (PKR)
+              </label>
 
-  <input
-    type="number"
-    placeholder="Example: 7000"
-    value={price}
-    onChange={(e) => setPrice(e.target.value)}
-    min="0"
-    className="w-full border p-3 rounded-lg"
-  />
+              <input
+                type="number"
+                placeholder="Example: 7000"
+                value={price}
+                onChange={(e) => setPrice(e.target.value)}
+                min="0"
+                className="w-full border p-3 rounded-lg"
+              />
 
-  <p className="text-sm text-gray-500 mt-1">
-    Enter product price in Pakistani Rupees.
-  </p>
-</div>
+              <p className="text-sm text-gray-500 mt-1">
+                Enter product price in Pakistani Rupees.
+              </p>
+            </div>
 
-{/* Old Price */}
+            {/* Old Price */}
 
-<div>
-  <label className="block font-semibold mb-2">
-    Old Price (PKR)
-  </label>
+            <div>
+              <label className="block font-semibold mb-2">
+                Old Price (PKR)
+              </label>
 
-  <input
-    type="number"
-    placeholder="Example: 8500"
-    value={oldPrice}
-    onChange={(e) => setOldPrice(e.target.value)}
-    min="0"
-    className="w-full border p-3 rounded-lg"
-  />
+              <input
+                type="number"
+                placeholder="Example: 8500"
+                value={oldPrice}
+                onChange={(e) => setOldPrice(e.target.value)}
+                min="0"
+                className="w-full border p-3 rounded-lg"
+              />
 
-  <p className="text-sm text-gray-500 mt-1">
-    Enter original/old price in Pakistani Rupees.
-  </p>
-</div>
-{/* Product Weight */}
+              <p className="text-sm text-gray-500 mt-1">
+                Enter original/old price in Pakistani Rupees.
+              </p>
+            </div>
 
-<div>
-  <label className="block font-semibold mb-2">
-    Product Weight (kg)
-  </label>
+            {/* Product Weight */}
 
-  <input
-    type="number"
-    placeholder="Example: 0.5"
-    value={weight}
-    onChange={(e) => setWeight(e.target.value)}
-    min="0.01"
-    step="0.01"
-    className="w-full border p-3 rounded-lg"
-  />
+            <div>
+              <label className="block font-semibold mb-2">
+                Product Weight (kg)
+              </label>
 
-  <p className="text-sm text-gray-500 mt-1">
-    Enter product weight in kilograms. Example: 0.5 kg
-  </p>
-</div>
+              <input
+                type="number"
+                placeholder="Example: 0.5"
+                value={weight}
+                onChange={(e) => setWeight(e.target.value)}
+                min="0.01"
+                step="0.01"
+                className="w-full border p-3 rounded-lg"
+              />
+
+              <p className="text-sm text-gray-500 mt-1">
+                Enter product weight in kilograms. Example: 0.5 kg
+              </p>
+            </div>
+
             {/* Rating */}
 
             <input
@@ -452,16 +613,129 @@ await batch.commit();
               className="w-full border p-3 rounded-lg"
             />
 
-            {/* Stock */}
+            {/* Size-wise Inventory */}
 
-            <input
-              type="number"
-              placeholder="Stock"
-              min="0"
-              value={stock}
-              onChange={(e) => setStock(e.target.value)}
-              className="w-full border p-3 rounded-lg"
-            />
+            <div className="border rounded-xl p-5">
+
+              <h2 className="font-bold text-xl mb-2">
+                Product Sizes & Individual Stock
+              </h2>
+
+              <p className="text-sm text-gray-600 mb-4">
+                Optional. Add sizes for products such as shoes and clothes.
+                Each size has its own stock quantity. Leave this section empty
+                for products that do not have sizes.
+              </p>
+
+              {sizes.length > 0 && (
+                <div className="space-y-3 mb-4">
+
+                  {sizes.map((size, index) => (
+                    <div
+                      key={index}
+                      className="grid grid-cols-12 gap-2 items-center"
+                    >
+
+                      <div className="col-span-5">
+                        <label className="block text-sm font-medium mb-1">
+                          Size
+                        </label>
+
+                        <input
+                          type="text"
+                          placeholder="e.g. 39, S, XL"
+                          value={size.name}
+                          disabled={uploading}
+                          onChange={(e) =>
+                            updateSize(index, "name", e.target.value)
+                          }
+                          maxLength={30}
+                          className="w-full border p-2 rounded-lg"
+                        />
+                      </div>
+
+                      <div className="col-span-5">
+                        <label className="block text-sm font-medium mb-1">
+                          Quantity
+                        </label>
+
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          placeholder="Stock"
+                          value={size.stock}
+                          disabled={uploading}
+                          onChange={(e) =>
+                            updateSize(index, "stock", e.target.value)
+                          }
+                          className="w-full border p-2 rounded-lg"
+                        />
+                      </div>
+
+                      <div className="col-span-2 pt-5">
+                        <button
+                          type="button"
+                          disabled={uploading}
+                          onClick={() => removeSize(index)}
+                          className="w-full bg-red-100 text-red-600 py-2 rounded-lg hover:bg-red-200 disabled:opacity-50"
+                        >
+                          Remove
+                        </button>
+                      </div>
+
+                    </div>
+                  ))}
+
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={uploading || sizes.length >= 50}
+                onClick={addSize}
+                className="bg-pink-100 text-pink-700 px-4 py-2 rounded-lg font-semibold hover:bg-pink-200 disabled:opacity-50"
+              >
+                + Add Size
+              </button>
+
+              {sizes.length > 0 && (
+                <div className="mt-4 bg-gray-50 rounded-lg p-4">
+                  <p className="font-semibold">
+                    Total Available Stock: {totalSizeStock}
+                  </p>
+
+                  <p className="text-xs text-gray-500 mt-1">
+                    This total is calculated automatically from all size quantities.
+                  </p>
+                </div>
+              )}
+
+            </div>
+
+            {/* Normal Stock - only when no sizes are configured */}
+
+            {sizes.length === 0 && (
+              <div>
+                <label className="block font-semibold mb-2">
+                  Stock Quantity
+                </label>
+
+                <input
+                  type="number"
+                  placeholder="Enter total stock"
+                  min="0"
+                  step="1"
+                  value={stock}
+                  onChange={(e) => setStock(e.target.value)}
+                  className="w-full border p-3 rounded-lg"
+                />
+
+                <p className="text-sm text-gray-500 mt-1">
+                  Use this field for products that do not have separate sizes.
+                </p>
+              </div>
+            )}
 
             {/* Description */}
 

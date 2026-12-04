@@ -26,12 +26,17 @@ export default function FeaturedProductsClient({
 
   const { search } = useSearch();
   const { currency } = useCurrency();
+const handleAddToCart = (product: any) => {
+  // Sized products must go through product details.
+  if (
+    Array.isArray(product.sizes) &&
+    product.sizes.length > 0
+  ) {
+    return;
+  }
 
-  const handleAddToCart = (product: any) => {
-    console.log("Clicked:", product);
-    addToCart(product);
-  };
-
+  addToCart(product);
+};
   const handleWishlist = (product: any) => {
     if (isInWishlist(product.id)) {
       removeFromWishlist(product.id);
@@ -263,41 +268,53 @@ export default function FeaturedProductsClient({
                 </div>
 
 
-                {/* ==================== PRODUCT ACTION ==================== */}
+               
+{/* ==================== PRODUCT ACTION ==================== */}
 
-                {product.affiliateLink ? (
+{product.affiliateLink ? (
 
-                  <a
-                    href={product.affiliateLink}
-                    target="_blank"
-                    rel="noopener noreferrer nofollow"
-                    className="w-full mt-3 sm:mt-5 bg-orange-500 text-white py-2 sm:py-3 rounded-lg sm:rounded-xl hover:bg-orange-600 transition flex items-center justify-center font-semibold text-[9px] sm:text-sm lg:text-base text-center"
-                  >
-                    🛍️ Buy on AliExpress
-                  </a>
+  <a
+    href={product.affiliateLink}
+    target="_blank"
+    rel="noopener noreferrer nofollow"
+    className="w-full mt-3 sm:mt-5 bg-orange-500 text-white py-2 sm:py-3 rounded-lg sm:rounded-xl hover:bg-orange-600 transition flex items-center justify-center font-semibold text-[9px] sm:text-sm lg:text-base text-center"
+  >
+    🛍️ Buy on AliExpress
+  </a>
 
-                ) : (
+) : Array.isArray(product.sizes) &&
+  product.sizes.length > 0 ? (
 
-                  <button
-                    onClick={() => handleAddToCart(product)}
-                    className="w-full mt-3 sm:mt-5 bg-pink-600 text-white py-2 sm:py-3 rounded-lg sm:rounded-xl hover:bg-pink-700 transition flex items-center justify-center gap-1 sm:gap-2 text-[10px] sm:text-sm lg:text-base font-semibold"
-                  >
+  <Link
+    href={`/product/${product.id}`}
+    className="w-full mt-3 sm:mt-5 bg-pink-600 text-white py-2 sm:py-3 rounded-lg sm:rounded-xl hover:bg-pink-700 transition flex items-center justify-center gap-1 sm:gap-2 text-[10px] sm:text-sm lg:text-base font-semibold"
+  >
+    Choose Size
+  </Link>
 
-                    <ShoppingCart
-                      size={14}
-                      className="sm:hidden"
-                    />
+) : (
 
-                    <ShoppingCart
-                      size={18}
-                      className="hidden sm:block"
-                    />
+  <button
+    onClick={() => handleAddToCart(product)}
+    className="w-full mt-3 sm:mt-5 bg-pink-600 text-white py-2 sm:py-3 rounded-lg sm:rounded-xl hover:bg-pink-700 transition flex items-center justify-center gap-1 sm:gap-2 text-[10px] sm:text-sm lg:text-base font-semibold"
+  >
 
-                    Add To Cart
+    <ShoppingCart
+      size={14}
+      className="sm:hidden"
+    />
 
-                  </button>
+    <ShoppingCart
+      size={18}
+      className="hidden sm:block"
+    />
 
-                )}
+    Add To Cart
+
+  </button>
+
+)}
+
 
               </div>
 

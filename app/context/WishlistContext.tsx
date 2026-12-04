@@ -1,3 +1,4 @@
+
 "use client";
 
 import {
@@ -6,6 +7,7 @@ import {
   useState,
   useEffect,
 } from "react";
+
 import {
   collection,
   addDoc,
@@ -19,6 +21,11 @@ import {
 import { db } from "../lib/firebase";
 import { useAuth } from "./AuthContext";
 
+export interface WishlistSize {
+  name: string;
+  stock: number;
+}
+
 export interface WishlistItem {
   id: string;
   name: string;
@@ -27,6 +34,11 @@ export interface WishlistItem {
   price: number;
   oldPrice: number;
   rating: number;
+
+  // Optional product details
+  affiliateLink?: string;
+  sizes?: WishlistSize[];
+  stock?: number;
 }
 
 interface WishlistContextType {
@@ -36,7 +48,9 @@ interface WishlistContextType {
   isInWishlist: (id: string) => boolean;
 }
 
-const WishlistContext = createContext<WishlistContextType | undefined>(undefined);
+const WishlistContext = createContext<
+  WishlistContextType | undefined
+>(undefined);
 
 export function WishlistProvider({
   children,
@@ -44,97 +58,119 @@ export function WishlistProvider({
   children: React.ReactNode;
 }) {
   const [wishlist, setWishlist] = useState<WishlistItem[]>([]);
-  
+
   const { user, loading } = useAuth();
 
-useEffect(() => {
-  console.log("Auth Loading:", loading);
-  console.log("Auth User:", user);
-}, [loading, user]);
-  console.log("Current User:", user);
   useEffect(() => {
-  const loadWishlist = async () => {
+    const loadWishlist = async () => {
+      if (loading) return;
+
+      if (!user) {
+        setWishlist([]);
+        return;
+      }
+
+      try {
+        const q = query(
+          collection(db, "wishlists"),
+          where("userId", "==", user.uid)
+        );
+
+        const snapshot = await getDocs(q);
+
+        const data = snapshot.docs.map((document) => ({
+          ...(document.data() as WishlistItem),
+        }));
+
+        setWishlist(data);
+      } catch (error) {
+        console.error("Failed to load wishlist:", error);
+      }
+    };
+
+    loadWishlist();
+  }, [user, loading]);
+
+  const addToWishlist = async (product: WishlistItem) => {
     if (!user) {
-      setWishlist([]);
+      alert("Please login to use Wishlist.");
+      return;
+    }
+
+    if (wishlist.some((item) => item.id === product.id)) {
       return;
     }
 
     try {
+      const wishlistProduct: WishlistItem = {
+        id: product.id,
+        name: product.name,
+        category: product.category,
+        image: product.image,
+        price: product.price,
+        oldPrice: product.oldPrice,
+        rating: product.rating,
+
+        ...(product.affiliateLink
+          ? { affiliateLink: product.affiliateLink }
+          : {}),
+
+        ...(Array.isArray(product.sizes)
+          ? {
+              sizes: product.sizes.map((size) => ({
+                name: size.name,
+                stock: size.stock,
+              })),
+            }
+          : {}),
+
+        ...(product.stock !== undefined
+          ? { stock: product.stock }
+          : {}),
+      };
+
+      await addDoc(collection(db, "wishlists"), {
+        ...wishlistProduct,
+        userId: user.uid,
+      });
+
+      setWishlist((prev) => [
+        ...prev,
+        wishlistProduct,
+      ]);
+    } catch (error) {
+      console.error("Failed to add to wishlist:", error);
+      alert("Failed to add to wishlist.");
+    }
+  };
+
+  const removeFromWishlist = async (id: string) => {
+    if (!user) return;
+
+    try {
       const q = query(
         collection(db, "wishlists"),
-        where("userId", "==", user.uid)
+        where("userId", "==", user.uid),
+        where("id", "==", id)
       );
 
       const snapshot = await getDocs(q);
 
-      const data = snapshot.docs.map((doc) => ({
-        ...(doc.data() as WishlistItem),
-      }));
+      for (const document of snapshot.docs) {
+        await deleteDoc(doc(db, "wishlists", document.id));
+      }
 
-      setWishlist(data);
+      setWishlist((prev) =>
+        prev.filter((item) => item.id !== id)
+      );
     } catch (error) {
-      console.error(error);
+      console.error("Failed to remove from wishlist:", error);
     }
   };
 
-  loadWishlist();
-}, [user]);
- const addToWishlist = async (product: WishlistItem) => {
-  if (!user) {
-    alert("Please login to use Wishlist.");
-    return;
-  }
-
-  if (wishlist.find((item) => item.id === product.id)) {
-    return;
-  }
-
-  try {
-    console.log("WISHLIST PRODUCT:", product);
-  await addDoc(collection(db, "wishlists"), {
-  id: product.id,
-  name: product.name,
-  category: product.category,
-  image: product.image,
-  price: product.price,
-  oldPrice: product.oldPrice,
-  rating: product.rating,
-  userId: user.uid,
-});
-
-    setWishlist((prev) => [...prev, product]);
-  } catch (error) {
-    console.error(error);
-    alert("Failed to add to wishlist.");
-  }
-};
-
-const removeFromWishlist = async (id: string) => {
-  if (!user) return;
-
-  try {
-    const q = query(
-      collection(db, "wishlists"),
-      where("userId", "==", user.uid),
-      where("id", "==", id)
-    );
-
-    const snapshot = await getDocs(q);
-
-    for (const document of snapshot.docs) {
-      await deleteDoc(document.ref);
-    }
-
-    setWishlist((prev) =>
-      prev.filter((item) => item.id !== id)
-    );
-  } catch (error) {
-    console.error(error);
-  }
-};
-const isInWishlist = (id: string) => {
-  return wishlist.some((item) => item.id === id);
-};
+  const isInWishlist = (id: string) => {
+    return wishlist.some((item) => item.id === id);
+  };
 
   return (
     <WishlistContext.Provider
@@ -154,7 +190,9 @@ export function useWishlist() {
   const context = useContext(WishlistContext);
 
   if (!context) {
-    throw new Error("useWishlist must be used inside WishlistProvider");
+    throw new Error(
+      "useWishlist must be used inside WishlistProvider"
+    );
   }
 
   return context;

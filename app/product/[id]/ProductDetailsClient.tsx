@@ -29,6 +29,7 @@ export default function ProductDetails({
   product: any;
 }) {
   const [quantity, setQuantity] = useState(1);
+const [selectedSize, setSelectedSize] = useState("");
 
  const {
   addToCart,
@@ -50,7 +51,32 @@ export default function ProductDetails({
   const [reviews, setReviews] = useState<any[]>([]);
   const [averageRating, setAverageRating] = useState(product.rating);
   const totalReviews = reviews.length;
+const hasConfiguredSizes =
+  !product.affiliateLink &&
+  Array.isArray(product.sizes) &&
+  product.sizes.length > 0;
 
+const availableSizes = hasConfiguredSizes
+  ? product.sizes.filter(
+      (size: any) =>
+        size &&
+        typeof size.name === "string" &&
+        size.name.trim().length > 0 &&
+        Number.isSafeInteger(size.stock) &&
+        size.stock >= 0
+    )
+  : [];
+
+const selectedSizeEntry = availableSizes.find(
+  (size: any) => size.name === selectedSize
+);
+
+const selectedSizeStock = selectedSizeEntry?.stock ?? 0;
+
+useEffect(() => {
+  setSelectedSize("");
+  setQuantity(1);
+}, [product.id]);
 
 
 
@@ -235,16 +261,65 @@ useEffect(() => {
 useEffect(() => {
   addRecentlyViewed(product);
 }, [product]);
-  const handleAddToCart = () => {
-    for (let i = 0; i < quantity; i++) {
-      addToCart(product);
+ const handleAddToCart = () => {
+  if (hasConfiguredSizes) {
+    if (!selectedSizeEntry) {
+      alert("Please select an available size.");
+      return;
     }
-  };
-  const handleBuyNow = () => {
-  clearCart();
+
+    if (
+      selectedSizeStock <= 0 ||
+      quantity > selectedSizeStock
+    ) {
+      alert("Selected size does not have enough stock.");
+      return;
+    }
+
+    for (let i = 0; i < quantity; i++) {
+      addToCart({
+        ...product,
+        selectedSize,
+        sizeStock: selectedSizeStock,
+      });
+    }
+
+    return;
+  }
 
   for (let i = 0; i < quantity; i++) {
     addToCart(product);
+  }
+};
+
+const handleBuyNow = () => {
+  if (hasConfiguredSizes) {
+    if (!selectedSizeEntry) {
+      alert("Please select an available size.");
+      return;
+    }
+
+    if (
+      selectedSizeStock <= 0 ||
+      quantity > selectedSizeStock
+    ) {
+      alert("Selected size does not have enough stock.");
+      return;
+    }
+  }
+
+  clearCart();
+
+  for (let i = 0; i < quantity; i++) {
+    if (hasConfiguredSizes) {
+      addToCart({
+        ...product,
+        selectedSize,
+        sizeStock: selectedSizeStock,
+      });
+    } else {
+      addToCart(product);
+    }
   }
 
   router.push("/checkout");
@@ -591,32 +666,91 @@ const handleEditReview = async (review: any) => {
             {product.description}
           </p>
 
-          {/* Quantity */}
-          
-              {!product.affiliateLink && (
-                <div className="flex items-center gap-4 mt-8">
-            <button
-                    onClick={() =>
-                  quantity > 1 && setQuantity(quantity - 1)
-            }
-                className="border p-2 rounded-lg"
-              >
-                  <Minus size={18} />
-               </button>
+         {/* Size Selection */}
 
-              <span className="text-xl font-bold">
-                {quantity}
-              </span>
+{hasConfiguredSizes && (
+  <div className="mt-8">
+    <h3 className="font-semibold text-lg mb-3">
+      Select Size
+    </h3>
 
-                 <button
-                   onClick={() => setQuantity(quantity + 1)}
-                   className="border p-2 rounded-lg"
-              >
-                    <Plus size={18} />
-                </button>
-              </div>
-             )}
+    {availableSizes.length > 0 ? (
+      <div className="flex flex-wrap gap-3">
+        {availableSizes.map((size: any) => (
+          <button
+            key={size.name}
+            type="button"
+            disabled={size.stock <= 0}
+            onClick={() => {
+              setSelectedSize(size.name);
+              setQuantity(1);
+            }}
+            className={`min-w-14 px-4 py-3 rounded-lg border font-semibold transition ${
+              selectedSize === size.name
+                ? "bg-pink-600 text-white border-pink-600"
+                : size.stock <= 0
+                ? "bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed line-through"
+                : "bg-white text-gray-800 border-gray-300 hover:border-pink-600"
+            }`}
+          >
+            {size.name}
+            {size.stock <= 0 && (
+              <span className="block text-xs">Sold Out</span>
+            )}
+          </button>
+        ))}
+      </div>
+    ) : (
+      <p className="text-red-600">
+        No valid sizes are currently available.
+      </p>
+    )}
 
+    {selectedSizeEntry && (
+      <p className="text-sm text-gray-600 mt-3">
+        Selected size: <strong>{selectedSize}</strong>
+        {" · "}
+        {selectedSizeStock} available
+      </p>
+    )}
+  </div>
+)}
+
+{/* Quantity */}
+
+{!product.affiliateLink && (
+  <div className="flex items-center gap-4 mt-8">
+    <button
+      type="button"
+      onClick={() =>
+        quantity > 1 && setQuantity(quantity - 1)
+      }
+      disabled={quantity <= 1}
+      className="border p-2 rounded-lg disabled:opacity-40"
+    >
+      <Minus size={18} />
+    </button>
+
+    <span className="text-xl font-bold">
+      {quantity}
+    </span>
+
+    <button
+      type="button"
+      onClick={() => setQuantity(quantity + 1)}
+      disabled={
+        hasConfiguredSizes &&
+        (
+          !selectedSizeEntry ||
+          quantity >= selectedSizeStock
+        )
+      }
+      className="border p-2 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed"
+    >
+      <Plus size={18} />
+    </button>
+  </div>
+)}
           <div className="flex flex-col gap-4 mt-8">
 
            {product.affiliateLink ? (
@@ -630,11 +764,15 @@ const handleEditReview = async (review: any) => {
             </a>
            ) : (
               <button
-                   onClick={handleAddToCart}
-                   className="bg-pink-600 text-white py-3 rounded-lg hover:bg-pink-700"
-            >
-              Add {quantity} To Cart
-              </button>
+  onClick={handleAddToCart}
+  disabled={
+    hasConfiguredSizes &&
+    (!selectedSizeEntry || selectedSizeStock <= 0)
+  }
+  className="bg-pink-600 text-white py-3 rounded-lg hover:bg-pink-700 disabled:opacity-50 disabled:cursor-not-allowed"
+>
+  Add {quantity} To Cart
+</button>
             )}
 
             <button
@@ -660,12 +798,16 @@ const handleEditReview = async (review: any) => {
             </button>
 
            {!product.affiliateLink && (
-            <button
-                onClick={handleBuyNow}
-                className="bg-black text-white py-3 rounded-lg hover:bg-gray-800"
-            >
-               Buy Now
-            </button>
+           <button
+  onClick={handleBuyNow}
+  disabled={
+    hasConfiguredSizes &&
+    (!selectedSizeEntry || selectedSizeStock <= 0)
+  }
+  className="bg-black text-white py-3 rounded-lg hover:bg-gray-800 disabled:opacity-50 disabled:cursor-not-allowed"
+>
+  Buy Now
+</button>
            )}
             <button
                onClick={handlePinterestShare}
@@ -692,19 +834,37 @@ const handleEditReview = async (review: any) => {
 ) : (
   <div className="mt-8 space-y-3 border-t pt-6">
 
-    {product.stock === 0 ? (
-      <p className="text-red-600 font-semibold">
-        ❌ Out of Stock
-      </p>
-    ) : product.stock <= 5 ? (
-      <p className="text-yellow-600 font-semibold">
-        ⚠️ {product.stock} Low Stock
-      </p>
-    ) : (
-      <p className="text-green-600 font-semibold">
-        ✅ {product.stock} In Stock
-      </p>
-    )}
+  {hasConfiguredSizes ? (
+  !selectedSizeEntry ? (
+    <p className="text-yellow-600 font-semibold">
+      Please select a size to check availability.
+    </p>
+  ) : selectedSizeStock === 0 ? (
+    <p className="text-red-600 font-semibold">
+      ❌ This size is Out of Stock
+    </p>
+  ) : selectedSizeStock <= 5 ? (
+    <p className="text-yellow-600 font-semibold">
+      ⚠️ Only {selectedSizeStock} left in size {selectedSize}
+    </p>
+  ) : (
+    <p className="text-green-600 font-semibold">
+      ✅ {selectedSizeStock} available in size {selectedSize}
+    </p>
+  )
+) : product.stock === 0 ? (
+  <p className="text-red-600 font-semibold">
+    ❌ Out of Stock
+  </p>
+) : product.stock <= 5 ? (
+  <p className="text-yellow-600 font-semibold">
+    ⚠️ {product.stock} Low Stock
+  </p>
+) : (
+  <p className="text-green-600 font-semibold">
+    ✅ {product.stock} In Stock
+  </p>
+)}
 
     <p className="text-gray-600">
       🚚 Free Shipping on orders over $50
