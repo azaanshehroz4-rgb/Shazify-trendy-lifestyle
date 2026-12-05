@@ -26,6 +26,7 @@ type BlogPost = {
   category: string;
   status: string;
   featuredImage?: string;
+  contentImage?: string;
   tags?: string[];
   seoTitle?: string;
   seoDescription?: string;
@@ -49,6 +50,7 @@ export default function AdminBlogPage() {
   const [excerpt, setExcerpt] = useState("");
   const [category, setCategory] = useState("Home & Living");
   const [featuredImage, setFeaturedImage] = useState("");
+  const [contentImage, setContentImage] = useState("");
   const [content, setContent] = useState("");
   const [tags, setTags] = useState("");
   const [seoTitle, setSeoTitle] = useState("");
@@ -122,6 +124,7 @@ const handleEditPost = (post: BlogPost) => {
   setExcerpt(post.excerpt || "");
   setCategory(post.category || "Home & Living");
   setFeaturedImage(post.featuredImage || "");
+  setContentImage(post.contentImage || "");
   setContent(post.content || "");setTags(
   Array.isArray(post.tags) ? post.tags.join(", ") : "");
   setSeoTitle(post.seoTitle || "");
@@ -164,6 +167,7 @@ const handleTogglePublish = async (post: BlogPost) => {
         content: post.content,
         category: post.category,
         featuredImage: post.featuredImage || "",
+        contentImage: post.contentImage || "",
         tags: post.tags || [],
         seoTitle: post.seoTitle || "",
         seoDescription: post.seoDescription || "",
@@ -237,6 +241,7 @@ const handleDeletePost = async (post: BlogPost) => {
       setExcerpt("");
       setCategory("Home & Living");
       setFeaturedImage("");
+      setContentImage("");
       setContent("");
       setTags("");
       setSeoTitle("");
@@ -260,8 +265,11 @@ const handleDeletePost = async (post: BlogPost) => {
   }
 };
   
-const handleBlogImageUpload = async (file: File) => {
- if (!user || user.email !== ADMIN_EMAIL || !user.emailVerified) {
+const handleBlogImageUpload = async (
+  file: File,
+  imageType: "featured" | "content"
+) => {
+  if (!user || user.email !== ADMIN_EMAIL || !user.emailVerified) {
     setMessage("Unauthorized admin access.");
     return;
   }
@@ -308,15 +316,20 @@ const handleBlogImageUpload = async (file: File) => {
       signature: authData.signature,
     });
 
-  if (
-  typeof result.url !== "string" ||
-  !/^https:\/\/ik\.imagekit\.io\/[A-Za-z0-9_-]+\/.+/.test(result.url)
-) {
-  throw new Error("ImageKit returned an invalid image URL.");
-}
+    if (
+      typeof result.url !== "string" ||
+      !/^https:\/\/ik\.imagekit\.io\/[A-Za-z0-9_-]+\/.+/.test(result.url)
+    ) {
+      throw new Error("ImageKit returned an invalid image URL.");
+    }
 
-setFeaturedImage(result.url);
-setMessage("Blog image uploaded successfully!");
+    if (imageType === "featured") {
+      setFeaturedImage(result.url);
+      setMessage("Featured image uploaded successfully!");
+    } else {
+      setContentImage(result.url);
+      setMessage("Content image uploaded successfully!");
+    }
   } catch (error) {
     console.error("Blog image upload error:", error);
 
@@ -361,6 +374,7 @@ if (!user || user.email !== ADMIN_EMAIL || !user.emailVerified) return;
         excerpt,
         category,
         featuredImage,
+        contentImage,
         content,
         tags: tags
           .split(",")
@@ -396,6 +410,7 @@ if (!user || user.email !== ADMIN_EMAIL || !user.emailVerified) return;
     setExcerpt("");
     setCategory("Home & Living");
     setFeaturedImage("");
+    setContentImage("");
     setContent("");
     setTags("");
     setSeoTitle("");
@@ -552,7 +567,7 @@ if (!user || user.email !== ADMIN_EMAIL || !user.emailVerified) return;
       const file = e.target.files?.[0];
 
       if (file) {
-        handleBlogImageUpload(file);
+        handleBlogImageUpload(file, "featured");
       }
 
       e.target.value = "";
@@ -606,6 +621,58 @@ if (!user || user.email !== ADMIN_EMAIL || !user.emailVerified) return;
                     className="w-full border rounded-xl px-4 py-3"
                   />
                 </div>
+
+<div>
+  <label className="block font-semibold text-gray-700 mb-2">
+    Content Image
+  </label>
+
+  <input
+    type="file"
+    accept="image/*"
+    disabled={uploadingImage}
+    onChange={(e) => {
+      const file = e.target.files?.[0];
+
+      if (file) {
+        handleBlogImageUpload(file, "content");
+      }
+
+      e.target.value = "";
+    }}
+    className="w-full border rounded-xl px-4 py-3"
+  />
+
+  <p className="text-xs text-gray-500 mt-2">
+    Select an image up to 5 MB. This image will appear after the long article description.
+  </p>
+
+  {uploadingImage && (
+    <p className="text-sm text-pink-600 font-semibold mt-3">
+      Uploading image...
+    </p>
+  )}
+
+  {contentImage && (
+    <div className="mt-4">
+      <img
+        src={contentImage}
+        alt="Blog content image preview"
+        className="w-full max-w-md h-56 object-cover rounded-xl border"
+      />
+
+      <button
+        type="button"
+        onClick={() => setContentImage("")}
+        disabled={uploadingImage}
+        className="mt-3 text-sm text-red-600 font-semibold"
+      >
+        Remove Content Image
+      </button>
+    </div>
+  )}
+</div>
+
 
                 <div>
                   <label className="block font-semibold text-gray-700 mb-2">
@@ -694,6 +761,7 @@ if (!user || user.email !== ADMIN_EMAIL || !user.emailVerified) return;
         setExcerpt("");
         setCategory("Home & Living");
         setFeaturedImage("");
+        setContentImage("");
         setContent("");
         setTags("");
         setSeoTitle("");

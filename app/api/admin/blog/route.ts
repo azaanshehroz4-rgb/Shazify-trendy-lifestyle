@@ -7,6 +7,13 @@ export const runtime = "nodejs";
 
 const ADMIN_EMAIL = "shazifyofficial@gmail.com";
 
+const ALLOWED_CATEGORIES = [
+  "Home & Living",
+  "Fashion & Style",
+  "Beauty & Care",
+  "Shopping Guides",
+];
+
 async function verifyAdmin(req: Request) {
   const authorization = req.headers.get("authorization");
 
@@ -20,12 +27,12 @@ async function verifyAdmin(req: Request) {
       true
     );
 
-  if (
-  decodedToken.email !== ADMIN_EMAIL ||
-  decodedToken.email_verified !== true
-) {
-  return null;
-}
+    if (
+      decodedToken.email !== ADMIN_EMAIL ||
+      decodedToken.email_verified !== true
+    ) {
+      return null;
+    }
 
     return decodedToken;
   } catch {
@@ -35,6 +42,66 @@ async function verifyAdmin(req: Request) {
 
 function serializeDate(value: any) {
   return value?.toDate?.().toISOString() || null;
+}
+
+function isValidImageKitUrl(value: string) {
+  if (!value) return true;
+
+  try {
+    const imageUrl = new URL(value);
+
+    return (
+      imageUrl.protocol === "https:" &&
+      imageUrl.hostname === "ik.imagekit.io" &&
+      !imageUrl.username &&
+      !imageUrl.password &&
+      imageUrl.pathname.length > 1
+    );
+  } catch {
+    return false;
+  }
+}
+
+function parseTags(rawTags: unknown): string[] | null {
+  if (
+    !Array.isArray(rawTags) ||
+    rawTags.length > 10 ||
+    rawTags.some(
+      (tag: unknown) =>
+        typeof tag !== "string" || tag.trim().length > 40
+    )
+  ) {
+    return null;
+  }
+
+  const tags: string[] = [];
+  const seenTags = new Set<string>();
+
+  for (const rawTag of rawTags) {
+    const tag = rawTag.trim();
+
+    if (!tag) continue;
+
+    const normalizedTag = tag.toLowerCase();
+
+    if (!seenTags.has(normalizedTag)) {
+      seenTags.add(normalizedTag);
+      tags.push(tag);
+    }
+  }
+
+  return tags;
+}
+
+function isValidSlug(slug: string) {
+  return (
+    slug.length <= 160 &&
+    /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)
+  );
+}
+
+function isValidPostId(postId: string) {
+  return /^[A-Za-z0-9_-]{1,150}$/.test(postId);
 }
 
 // GET: Load admin blog posts
@@ -55,27 +122,29 @@ export async function GET(req: Request) {
       .limit(100)
       .get();
 
-  const posts = snapshot.docs.map((postDoc) => {
-  const data = postDoc.data();
+    const posts = snapshot.docs.map((postDoc) => {
+      const data = postDoc.data();
 
-  return {
-    id: postDoc.id,
-    title: data.title,
-    slug: data.slug,
-    excerpt: data.excerpt,
-    content: data.content,
-    category: data.category,
-    tags: data.tags,
-    featuredImage: data.featuredImage,
-    seoTitle: data.seoTitle,
-    seoDescription: data.seoDescription,
-    status: data.status,
-    author: data.author,
-    createdAt: serializeDate(data.createdAt),
-    updatedAt: serializeDate(data.updatedAt),
-    publishedAt: serializeDate(data.publishedAt),
-  };
-});
+      return {
+        id: postDoc.id,
+        title: data.title,
+        slug: data.slug,
+        excerpt: data.excerpt,
+        content: data.content,
+        category: data.category,
+        tags: data.tags,
+        featuredImage: data.featuredImage,
+        contentImage: data.contentImage || "",
+        seoTitle: data.seoTitle,
+        seoDescription: data.seoDescription,
+        status: data.status,
+        author: data.author,
+        createdAt: serializeDate(data.createdAt),
+        updatedAt: serializeDate(data.updatedAt),
+        publishedAt: serializeDate(data.publishedAt),
+      };
+    });
+
     return NextResponse.json({
       success: true,
       posts,
@@ -115,7 +184,9 @@ export async function POST(req: Request) {
       typeof body.title === "string" ? body.title.trim() : "";
 
     const slug =
-      typeof body.slug === "string" ? body.slug.trim().toLowerCase() : "";
+      typeof body.slug === "string"
+        ? body.slug.trim().toLowerCase()
+        : "";
 
     const excerpt =
       typeof body.excerpt === "string" ? body.excerpt.trim() : "";
@@ -131,6 +202,11 @@ export async function POST(req: Request) {
         ? body.featuredImage.trim()
         : "";
 
+    const contentImage =
+      typeof body.contentImage === "string"
+        ? body.contentImage.trim()
+        : "";
+
     const seoTitle =
       typeof body.seoTitle === "string" ? body.seoTitle.trim() : "";
 
@@ -141,78 +217,54 @@ export async function POST(req: Request) {
 
     const status = body.status;
 
- const rawTags = body.tags === undefined ? [] : body.tags;
+    const tags = parseTags(
+      body.tags === undefined ? [] : body.tags
+    );
 
-if (
-  !Array.isArray(rawTags) ||
-  rawTags.length > 10 ||
-  rawTags.some(
-    (tag: unknown) =>
-      typeof tag !== "string" || tag.trim().length > 40
-  )
-) {
-  return NextResponse.json(
-    { error: "Invalid blog tags. Maximum 10 tags are allowed, with 40 characters each." },
-    { status: 400 }
-  );
-}
-
-const tags: string[] = [];
-const seenTags = new Set<string>();
-
-for (const rawTag of rawTags) {
-  const tag = rawTag.trim();
-
-  if (!tag) continue;
-
-  const normalizedTag = tag.toLowerCase();
-
-  if (!seenTags.has(normalizedTag)) {
-    seenTags.add(normalizedTag);
-    tags.push(tag);
-  }
-}
-
-    if (!title || !slug || !excerpt || !content || !category) {
+    if (tags === null) {
       return NextResponse.json(
-        { error: "Title, slug, excerpt, content and category are required." },
+        {
+          error:
+            "Invalid blog tags. Maximum 10 tags are allowed, with 40 characters each.",
+        },
         { status: 400 }
       );
     }
 
-    const allowedCategories = [
-  "Home & Living",
-  "Fashion & Style",
-  "Beauty & Care",
-  "Shopping Guides",
-];
+    if (!title || !slug || !excerpt || !content || !category) {
+      return NextResponse.json(
+        {
+          error:
+            "Title, slug, excerpt, content and category are required.",
+        },
+        { status: 400 }
+      );
+    }
 
-if (!allowedCategories.includes(category)) {
-  return NextResponse.json(
-    { error: "Invalid blog post category." },
-    { status: 400 }
-  );
-}
+    if (!ALLOWED_CATEGORIES.includes(category)) {
+      return NextResponse.json(
+        { error: "Invalid blog post category." },
+        { status: 400 }
+      );
+    }
 
-   if (
-  title.length > 120 ||
-  slug.length > 160 ||
-  excerpt.length > 300 ||
-  content.length > 50000 ||
-  category.length > 60 ||
-  seoTitle.length > 120 ||
-  seoDescription.length > 300 ||
-  tags.length > 10 ||
-  tags.some((tag: string) => tag.length > 40)
-)
-    {
+    if (
+      title.length > 120 ||
+      excerpt.length > 300 ||
+      content.length > 50000 ||
+      category.length > 60 ||
+      seoTitle.length > 120 ||
+      seoDescription.length > 300 ||
+      tags.length > 10 ||
+      tags.some((tag) => tag.length > 40)
+    ) {
       return NextResponse.json(
         { error: "One or more blog fields exceed the allowed length." },
         { status: 400 }
       );
     }
 
-    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+    if (!isValidSlug(slug)) {
       return NextResponse.json(
         { error: "Please provide a valid URL slug." },
         { status: 400 }
@@ -226,77 +278,72 @@ if (!allowedCategories.includes(category)) {
       );
     }
 
-   if (featuredImage) {
-  try {
-    const imageUrl = new URL(featuredImage);
-
-    if (
-      imageUrl.protocol !== "https:" ||
-      imageUrl.hostname !== "ik.imagekit.io" ||
-      imageUrl.username ||
-      imageUrl.password
-    ) {
-      throw new Error("Invalid ImageKit URL");
+    if (!isValidImageKitUrl(featuredImage)) {
+      return NextResponse.json(
+        { error: "Please provide a valid ImageKit featured image URL." },
+        { status: 400 }
+      );
     }
-  } catch {
-    return NextResponse.json(
-      { error: "Please provide a valid ImageKit featured image URL." },
-      { status: 400 }
-    );
-  }
-}
 
-   const postRef = adminDb.collection("blogPosts").doc();
-   const slugLockRef = adminDb.collection("blogSlugLocks").doc(slug);
+    if (!isValidImageKitUrl(contentImage)) {
+      return NextResponse.json(
+        { error: "Please provide a valid ImageKit content image URL." },
+        { status: 400 }
+      );
+    }
 
-const created = await adminDb.runTransaction(async (transaction) => {
-  const duplicateQuery = adminDb
-    .collection("blogPosts")
-    .where("slug", "==", slug)
-    .limit(1);
+    const postRef = adminDb.collection("blogPosts").doc();
+    const slugLockRef = adminDb.collection("blogSlugLocks").doc(slug);
 
- const slugLockSnapshot = await transaction.get(slugLockRef);
+    const created = await adminDb.runTransaction(async (transaction) => {
+      const duplicateQuery = adminDb
+        .collection("blogPosts")
+        .where("slug", "==", slug)
+        .limit(1);
 
-const duplicateSlug = await transaction.get(duplicateQuery);
+      const slugLockSnapshot = await transaction.get(slugLockRef);
+      const duplicateSlug = await transaction.get(duplicateQuery);
 
-if (slugLockSnapshot.exists || !duplicateSlug.empty) {
-  return false;
-}
+      if (slugLockSnapshot.exists || !duplicateSlug.empty) {
+        return false;
+      }
 
-  transaction.create(postRef, {
-    title,
-    slug,
-    excerpt,
-    content,
-    category,
-    tags,
-    featuredImage,
-    seoTitle,
-    seoDescription,
-    status,
-    author: admin.email,
-    createdAt: FieldValue.serverTimestamp(),
-    updatedAt: FieldValue.serverTimestamp(),
-    publishedAt:
-      status === "published"
-        ? FieldValue.serverTimestamp()
-        : null,
-  });
-  transaction.create(slugLockRef, {
-  postId: postRef.id,
-  slug,
-  createdAt: FieldValue.serverTimestamp(),
-});
+      transaction.create(postRef, {
+        title,
+        slug,
+        excerpt,
+        content,
+        category,
+        tags,
+        featuredImage,
+        contentImage,
+        seoTitle,
+        seoDescription,
+        status,
+        author: admin.email,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+        publishedAt:
+          status === "published"
+            ? FieldValue.serverTimestamp()
+            : null,
+      });
 
-  return true;
-});
+      transaction.create(slugLockRef, {
+        postId: postRef.id,
+        slug,
+        createdAt: FieldValue.serverTimestamp(),
+      });
 
-if (!created) {
-  return NextResponse.json(
-    { error: "This blog URL slug is already in use." },
-    { status: 409 }
-  );
-}
+      return true;
+    });
+
+    if (!created) {
+      return NextResponse.json(
+        { error: "This blog URL slug is already in use." },
+        { status: 409 }
+      );
+    }
 
     return NextResponse.json(
       {
@@ -340,10 +387,7 @@ export async function PUT(req: Request) {
     const postId =
       typeof body.postId === "string" ? body.postId.trim() : "";
 
-     if (
-  typeof postId !== "string" ||
-  !/^[A-Za-z0-9_-]{1,150}$/.test(postId)
-) {
+    if (!isValidPostId(postId)) {
       return NextResponse.json(
         { error: "A valid blog post ID is required." },
         { status: 400 }
@@ -351,16 +395,6 @@ export async function PUT(req: Request) {
     }
 
     const postRef = adminDb.collection("blogPosts").doc(postId);
-    const postSnapshot = await postRef.get();
-
-    if (!postSnapshot.exists) {
-      return NextResponse.json(
-        { error: "Blog post not found." },
-        { status: 404 }
-      );
-    }
-
-    const currentPost = postSnapshot.data()!;
 
     const title =
       typeof body.title === "string" ? body.title.trim() : "";
@@ -378,17 +412,6 @@ export async function PUT(req: Request) {
 
     const category =
       typeof body.category === "string" ? body.category.trim() : "";
-      const allowedCategories = [
-  "Home & Living",
-  "Fashion & Style",
-  "Beauty & Care",
-  "Shopping Guides",
-];
-
-    const featuredImage =
-      typeof body.featuredImage === "string"
-        ? body.featuredImage.trim()
-        : "";
 
     const seoTitle =
       typeof body.seoTitle === "string" ? body.seoTitle.trim() : "";
@@ -400,62 +423,46 @@ export async function PUT(req: Request) {
 
     const status = body.status;
 
-   const rawTags = body.tags === undefined ? [] : body.tags;
+    const tags = parseTags(
+      body.tags === undefined ? [] : body.tags
+    );
 
-if (
-  !Array.isArray(rawTags) ||
-  rawTags.length > 10 ||
-  rawTags.some(
-    (tag: unknown) =>
-      typeof tag !== "string" || tag.trim().length > 40
-  )
-) {
-  return NextResponse.json(
-    { error: "Invalid blog tags. Maximum 10 tags are allowed, with 40 characters each." },
-    { status: 400 }
-  );
-}
+    if (tags === null) {
+      return NextResponse.json(
+        {
+          error:
+            "Invalid blog tags. Maximum 10 tags are allowed, with 40 characters each.",
+        },
+        { status: 400 }
+      );
+    }
 
-const tags: string[] = [];
-const seenTags = new Set<string>();
+    if (!title || !slug || !excerpt || !content || !category) {
+      return NextResponse.json(
+        {
+          error:
+            "Title, slug, excerpt, content and category are required.",
+        },
+        { status: 400 }
+      );
+    }
 
-for (const rawTag of rawTags) {
-  const tag = rawTag.trim();
-
-  if (!tag) continue;
-
-  const normalizedTag = tag.toLowerCase();
-
-  if (!seenTags.has(normalizedTag)) {
-    seenTags.add(normalizedTag);
-    tags.push(tag);
-  }
-}
-
-   if (!title || !slug || !excerpt || !content || !category) {
-  return NextResponse.json(
-    { error: "Title, slug, excerpt, content and category are required." },
-    { status: 400 }
-  );
-}
-
-if (!allowedCategories.includes(category)) {
-  return NextResponse.json(
-    { error: "Invalid blog post category." },
-    { status: 400 }
-  );
-}
+    if (!ALLOWED_CATEGORIES.includes(category)) {
+      return NextResponse.json(
+        { error: "Invalid blog post category." },
+        { status: 400 }
+      );
+    }
 
     if (
       title.length > 120 ||
-      slug.length > 160 ||
       excerpt.length > 300 ||
       content.length > 50000 ||
       category.length > 60 ||
       seoTitle.length > 120 ||
       seoDescription.length > 300 ||
       tags.length > 10 ||
-      tags.some((tag: string) => tag.length > 40)
+      tags.some((tag) => tag.length > 40)
     ) {
       return NextResponse.json(
         { error: "One or more blog fields exceed the allowed length." },
@@ -463,7 +470,7 @@ if (!allowedCategories.includes(category)) {
       );
     }
 
-    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+    if (!isValidSlug(slug)) {
       return NextResponse.json(
         { error: "Please provide a valid URL slug." },
         { status: 400 }
@@ -477,127 +484,144 @@ if (!allowedCategories.includes(category)) {
       );
     }
 
-   if (featuredImage) {
-  try {
-    const imageUrl = new URL(featuredImage);
+    const newSlugLockRef = adminDb
+      .collection("blogSlugLocks")
+      .doc(slug);
 
-    if (
-      imageUrl.protocol !== "https:" ||
-      imageUrl.hostname !== "ik.imagekit.io" ||
-      imageUrl.username ||
-      imageUrl.password
-    ) {
-      throw new Error("Invalid ImageKit URL");
-    }
-  } catch {
-    return NextResponse.json(
-      { error: "Please provide a valid ImageKit featured image URL." },
-      { status: 400 }
-    );
-  }
-}
+    const isPublished = status === "published";
 
-  const newSlugLockRef = adminDb
-  .collection("blogSlugLocks")
-  .doc(slug);
+    const result = await adminDb.runTransaction(async (transaction) => {
+      const freshPostSnapshot = await transaction.get(postRef);
 
-const isPublished = status === "published";
+      if (!freshPostSnapshot.exists) {
+        return {
+          ok: false as const,
+          status: 404,
+          message: "Blog post not found.",
+        };
+      }
 
-const result = await adminDb.runTransaction(async (transaction) => {
-  const freshPostSnapshot = await transaction.get(postRef);
+      const freshPost = freshPostSnapshot.data()!;
 
-  if (!freshPostSnapshot.exists) {
-    return {
-      ok: false as const,
-      status: 404,
-      message: "Blog post not found.",
-    };
-  }
+      const featuredImage =
+        body.featuredImage === undefined
+          ? typeof freshPost.featuredImage === "string"
+            ? freshPost.featuredImage
+            : ""
+          : typeof body.featuredImage === "string"
+            ? body.featuredImage.trim()
+            : null;
 
-  const freshPost = freshPostSnapshot.data();
-  const oldSlug =
-    typeof freshPost?.slug === "string" ? freshPost.slug : "";
+      const contentImage =
+        body.contentImage === undefined
+          ? typeof freshPost.contentImage === "string"
+            ? freshPost.contentImage
+            : ""
+          : typeof body.contentImage === "string"
+            ? body.contentImage.trim()
+            : null;
 
-  const newSlugLockSnapshot = await transaction.get(newSlugLockRef);
+      if (featuredImage === null || !isValidImageKitUrl(featuredImage)) {
+        return {
+          ok: false as const,
+          status: 400,
+          message: "Please provide a valid ImageKit featured image URL.",
+        };
+      }
 
-  const duplicateQuery = adminDb
-    .collection("blogPosts")
-    .where("slug", "==", slug);
+      if (contentImage === null || !isValidImageKitUrl(contentImage)) {
+        return {
+          ok: false as const,
+          status: 400,
+          message: "Please provide a valid ImageKit content image URL.",
+        };
+      }
 
-  const duplicateSlug = await transaction.get(duplicateQuery);
+      const oldSlug =
+        typeof freshPost.slug === "string" ? freshPost.slug : "";
 
-  const oldSlugLockRef = oldSlug
-    ? adminDb.collection("blogSlugLocks").doc(oldSlug)
-    : null;
+      const newSlugLockSnapshot = await transaction.get(newSlugLockRef);
 
-  const oldSlugLockSnapshot =
-    oldSlug && oldSlug !== slug
-      ? await transaction.get(oldSlugLockRef!)
-      : null;
+      const duplicateQuery = adminDb
+        .collection("blogPosts")
+        .where("slug", "==", slug);
 
-  const slugTaken = duplicateSlug.docs.some(
-    (doc) => doc.id !== postId
-  );
+      const duplicateSlug = await transaction.get(duplicateQuery);
 
-  if (
-    slugTaken ||
-    (newSlugLockSnapshot.exists &&
-      newSlugLockSnapshot.data()?.postId !== postId)
-  ) {
-    return {
-      ok: false as const,
-      status: 409,
-      message: "This blog URL slug is already in use.",
-    };
-  }
+      const oldSlugLockRef = oldSlug
+        ? adminDb.collection("blogSlugLocks").doc(oldSlug)
+        : null;
 
-  transaction.update(postRef, {
-    title,
-    slug,
-    excerpt,
-    content,
-    category,
-    tags,
-    featuredImage,
-    seoTitle,
-    seoDescription,
-    status,
-    updatedAt: FieldValue.serverTimestamp(),
-    publishedAt: isPublished
-      ? freshPost?.publishedAt || FieldValue.serverTimestamp()
-      : null,
-  });
+      const oldSlugLockSnapshot =
+        oldSlug && oldSlug !== slug
+          ? await transaction.get(oldSlugLockRef!)
+          : null;
 
-  if (!newSlugLockSnapshot.exists) {
-    transaction.create(newSlugLockRef, {
-      postId,
-      slug,
-      createdAt: FieldValue.serverTimestamp(),
+      const slugTaken = duplicateSlug.docs.some(
+        (doc) => doc.id !== postId
+      );
+
+      if (
+        slugTaken ||
+        (newSlugLockSnapshot.exists &&
+          newSlugLockSnapshot.data()?.postId !== postId)
+      ) {
+        return {
+          ok: false as const,
+          status: 409,
+          message: "This blog URL slug is already in use.",
+        };
+      }
+
+      transaction.update(postRef, {
+        title,
+        slug,
+        excerpt,
+        content,
+        category,
+        tags,
+        featuredImage,
+        contentImage,
+        seoTitle,
+        seoDescription,
+        status,
+        updatedAt: FieldValue.serverTimestamp(),
+        publishedAt: isPublished
+          ? freshPost.publishedAt || FieldValue.serverTimestamp()
+          : null,
+      });
+
+      if (!newSlugLockSnapshot.exists) {
+        transaction.create(newSlugLockRef, {
+          postId,
+          slug,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      }
+
+      if (
+        oldSlug &&
+        oldSlug !== slug &&
+        oldSlugLockSnapshot?.exists &&
+        oldSlugLockSnapshot.data()?.postId === postId
+      ) {
+        transaction.delete(oldSlugLockRef!);
+      }
+
+      return { ok: true as const };
     });
-  }
 
-  if (
-    oldSlug &&
-    oldSlug !== slug &&
-    oldSlugLockSnapshot?.exists &&
-    oldSlugLockSnapshot.data()?.postId === postId
-  ) {
-    transaction.delete(oldSlugLockRef!);
-  }
+    if (!result.ok) {
+      return NextResponse.json(
+        { error: result.message },
+        { status: result.status }
+      );
+    }
 
-  return { ok: true as const };
-});
-
-if (!result.ok) {
-  return NextResponse.json(
-    { error: result.message },
-    { status: result.status }
-  );
-}
-return NextResponse.json({
-  success: true,
-  message: "Blog post updated successfully.",
-});
+    return NextResponse.json({
+      success: true,
+      message: "Blog post updated successfully.",
+    });
   } catch (error) {
     console.error("ADMIN BLOG PUT ERROR:", error);
 
@@ -607,6 +631,7 @@ return NextResponse.json({
     );
   }
 }
+
 // DELETE: Delete a blog post
 export async function DELETE(req: Request) {
   try {
@@ -626,10 +651,7 @@ export async function DELETE(req: Request) {
         ? body.postId.trim()
         : "";
 
-     if (
-  typeof postId !== "string" ||
-  !/^[A-Za-z0-9_-]{1,150}$/.test(postId)
-) {
+    if (!isValidPostId(postId)) {
       return NextResponse.json(
         { error: "A valid blog post ID is required." },
         { status: 400 }
@@ -638,53 +660,53 @@ export async function DELETE(req: Request) {
 
     const postRef = adminDb.collection("blogPosts").doc(postId);
 
-const result = await adminDb.runTransaction(async (transaction) => {
-  const postSnapshot = await transaction.get(postRef);
+    const result = await adminDb.runTransaction(async (transaction) => {
+      const postSnapshot = await transaction.get(postRef);
 
-  if (!postSnapshot.exists) {
-    return {
-      ok: false as const,
-      status: 404,
-      message: "Blog post not found.",
-    };
-  }
+      if (!postSnapshot.exists) {
+        return {
+          ok: false as const,
+          status: 404,
+          message: "Blog post not found.",
+        };
+      }
 
-  const postData = postSnapshot.data();
-  const slug =
-    typeof postData?.slug === "string" ? postData.slug : "";
+      const postData = postSnapshot.data();
+      const slug =
+        typeof postData?.slug === "string" ? postData.slug : "";
 
-  const slugLockRef = slug
-    ? adminDb.collection("blogSlugLocks").doc(slug)
-    : null;
+      const slugLockRef = slug
+        ? adminDb.collection("blogSlugLocks").doc(slug)
+        : null;
 
-  const slugLockSnapshot = slugLockRef
-    ? await transaction.get(slugLockRef)
-    : null;
+      const slugLockSnapshot = slugLockRef
+        ? await transaction.get(slugLockRef)
+        : null;
 
-  transaction.delete(postRef);
+      transaction.delete(postRef);
 
-  if (
-    slugLockRef &&
-    slugLockSnapshot?.exists &&
-    slugLockSnapshot.data()?.postId === postId
-  ) {
-    transaction.delete(slugLockRef);
-  }
+      if (
+        slugLockRef &&
+        slugLockSnapshot?.exists &&
+        slugLockSnapshot.data()?.postId === postId
+      ) {
+        transaction.delete(slugLockRef);
+      }
 
-  return { ok: true as const };
-});
+      return { ok: true as const };
+    });
 
-if (!result.ok) {
-  return NextResponse.json(
-    { error: result.message },
-    { status: result.status }
-  );
-}
+    if (!result.ok) {
+      return NextResponse.json(
+        { error: result.message },
+        { status: result.status }
+      );
+    }
 
-return NextResponse.json({
-  success: true,
-  message: "Blog post deleted successfully.",
-});
+    return NextResponse.json({
+      success: true,
+      message: "Blog post deleted successfully.",
+    });
   } catch (error) {
     console.error("ADMIN BLOG DELETE ERROR:", error);
 

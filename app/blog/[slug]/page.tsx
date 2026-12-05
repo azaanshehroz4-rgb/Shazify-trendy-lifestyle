@@ -14,6 +14,7 @@ type BlogArticle = {
   category: string;
   status: string;
   featuredImage?: string;
+   contentImage?: string;
   seoTitle?: string;
   seoDescription?: string;
 };
@@ -162,9 +163,20 @@ export default async function BlogArticlePage({
             </div>
           )}
 
-          <div className="text-gray-700 text-base sm:text-lg leading-8 whitespace-pre-wrap break-words">
+                   <div className="text-gray-700 text-base sm:text-lg leading-8 whitespace-pre-wrap break-words">
             {article.content}
           </div>
+
+          {article.contentImage && (
+            <div className="mt-10 mb-10">
+              <img
+                src={article.contentImage}
+                alt={`${article.title} - additional image`}
+                className="w-full h-auto max-h-[650px] object-contain rounded-2xl"
+                loading="lazy"
+              />
+            </div>
+          )}
 
           <div className="border-t border-gray-200 mt-12 pt-8">
             <Link
