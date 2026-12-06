@@ -779,7 +779,7 @@ const handleUpdateProduct = async () => {
 
                         <input
                           type="text"
-                          placeholder="e.g. 39, S, XL"
+                          placeholder="e.g. 39 or S or XL"
                           value={size.name}
                           disabled={saving}
                           onChange={(e) =>

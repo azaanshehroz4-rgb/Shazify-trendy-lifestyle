@@ -643,7 +643,7 @@ export default function AddProductPage() {
 
                         <input
                           type="text"
-                          placeholder="e.g. 39, S, XL"
+                          placeholder="e.g. 39 or S or XL"
                           value={size.name}
                           disabled={uploading}
                           onChange={(e) =>

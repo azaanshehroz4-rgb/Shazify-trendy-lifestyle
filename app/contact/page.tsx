@@ -75,11 +75,11 @@ const handleSubmit = async (e: React.FormEvent) => {
             </p>
 
             <p className="mb-4">
-              📞 Phone: +92 3394454531
+              📞 Phone,whatsapp: +92 3394454531
             </p>
 
             <p>
-              📍 Address: Lahore, Pakistan
+              📍 Address: Lahore, Pakistan, chungi amer sidhu
             </p>
           </div>
 
