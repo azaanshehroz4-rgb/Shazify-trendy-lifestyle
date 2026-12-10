@@ -7,7 +7,11 @@ import {
 import {
   FieldValue,
 } from "firebase-admin/firestore";
-
+import {
+  getSubcategories,
+  isValidParentCategory,
+  isValidSubcategory,
+} from "../../../../lib/productCategories";
 export const runtime = "nodejs";
 
 const ADMIN_EMAIL = "shazifyofficial@gmail.com";
@@ -155,9 +159,13 @@ export async function PATCH(
         { status: 400 }
       );
     }
-
     const name = cleanString(body.name, 200);
+    const parentCategory = cleanString(body.parentCategory, 100);
+    const subcategory = cleanString(body.subcategory, 100);
     const category = cleanString(body.category, 100);
+
+    const isKnownParentCategory =
+      isValidParentCategory(parentCategory);
     const description = cleanString(body.description, 10000);
 
     const pinterestTitle = cleanString(
@@ -179,15 +187,67 @@ export async function PATCH(
 
     const image = cleanString(body.image, 2000);
 
-    if (!name || !category) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Product name and category are required.",
-        },
-        { status: 400 }
-      );
-    }
+   if (!name || !parentCategory || !category) {
+  return NextResponse.json(
+    {
+      success: false,
+      message: "Product name and category are required.",
+    },
+    { status: 400 }
+  );
+}
+
+if (isKnownParentCategory) {
+  const allowedSubcategories =
+    getSubcategories(parentCategory);
+
+  if (
+    allowedSubcategories.length > 0 &&
+    (
+      !subcategory ||
+      !isValidSubcategory(parentCategory, subcategory)
+    )
+  ) {
+    return NextResponse.json(
+      {
+        success: false,
+        message: "Invalid product subcategory.",
+      },
+      { status: 400 }
+    );
+  }
+
+  if (
+    allowedSubcategories.length === 0 &&
+    subcategory
+  ) {
+    return NextResponse.json(
+      {
+        success: false,
+        message: "This parent category does not allow subcategories.",
+      },
+      { status: 400 }
+    );
+  }
+
+  if (category !== (subcategory || parentCategory)) {
+    return NextResponse.json(
+      {
+        success: false,
+        message: "Product category does not match its selection.",
+      },
+      { status: 400 }
+    );
+  }
+} else if (subcategory || category !== parentCategory) {
+  return NextResponse.json(
+    {
+      success: false,
+      message: "Invalid legacy category information.",
+    },
+    { status: 400 }
+  );
+}
 
     const price = body.price;
     const oldPrice = body.oldPrice;
@@ -357,7 +417,17 @@ export async function PATCH(
         }
 
         const existingProduct = productSnapshot.data();
-
+         if (
+      !isKnownParentCategory &&
+      existingProduct?.category !== category
+     ) {
+       return {
+         ok: false as const,
+         status: 400,
+         message:
+           "This legacy category cannot be changed to an unsupported category.",
+         };
+      }
         if (existingProduct?.deleting === true) {
           return {
             ok: false as const,
@@ -444,6 +514,8 @@ export async function PATCH(
         // Preserve existing product update fields.
         transaction.update(productRef, {
           name,
+          parentCategory,
+          subcategory,
           category,
           image,
           images,

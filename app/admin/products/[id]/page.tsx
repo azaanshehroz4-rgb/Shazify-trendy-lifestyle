@@ -12,7 +12,12 @@ import {
 } from "firebase/firestore";
 import { logActivity } from "../../../lib/activityLogger";
 import { useAuth } from "../../../context/AuthContext";
-
+import {
+  PRODUCT_CATEGORIES,
+  getSubcategories,
+  isValidParentCategory,
+  isValidSubcategory,
+} from "../../../lib/productCategories";
 const ADMIN_EMAIL = "shazifyofficial@gmail.com";
 
 type SizeRow = {
@@ -47,7 +52,13 @@ export default function EditProductPage() {
 
   const [name, setName] = useState("");
   const [sku, setSku] = useState("");
-  const [category, setCategory] = useState("");
+  const [parentCategory, setParentCategory] = useState("");
+  const [subcategory, setSubcategory] = useState("");
+  const [legacyCategory, setLegacyCategory] = useState("");
+
+  const category = subcategory || parentCategory;
+
+  const availableSubcategories = getSubcategories(parentCategory);
 
   const [image, setImage] = useState("");
   const [images, setImages] = useState<string[]>([]);
@@ -143,7 +154,54 @@ export default function EditProductPage() {
           ""
         );
 
-        setCategory(data.category || "");
+        const savedCategory =
+  typeof data.category === "string"
+    ? data.category.trim()
+    : "";
+
+const savedParentCategory =
+  typeof data.parentCategory === "string"
+    ? data.parentCategory.trim()
+    : "";
+
+const savedSubcategory =
+  typeof data.subcategory === "string"
+    ? data.subcategory.trim()
+    : "";
+
+if (isValidParentCategory(savedParentCategory)) {
+  setParentCategory(savedParentCategory);
+
+  setSubcategory(
+    isValidSubcategory(savedParentCategory, savedSubcategory)
+      ? savedSubcategory
+      : ""
+  );
+
+  setLegacyCategory("");
+} else if (isValidParentCategory(savedCategory)) {
+  // Old product: category itself was the parent category.
+  setParentCategory(savedCategory);
+  setSubcategory("");
+  setLegacyCategory("");
+} else {
+  const matchingParent = Object.entries(PRODUCT_CATEGORIES).find(
+    ([, subcategories]) =>
+      subcategories.includes(savedCategory as never)
+  );
+
+  if (matchingParent) {
+    // Old product: category contained only the subcategory.
+    setParentCategory(matchingParent[0]);
+    setSubcategory(savedCategory);
+    setLegacyCategory("");
+  } else {
+    // Preserve categories that are not in the current category list.
+    setParentCategory(savedCategory);
+    setSubcategory("");
+    setLegacyCategory(savedCategory);
+  }
+}
 
         setImage(data.image || "");
 
@@ -327,10 +385,37 @@ const handleUpdateProduct = async () => {
     return;
   }
 
-  if (!category.trim()) {
-    alert("Please enter product category.");
-    return;
-  }
+ if (!parentCategory.trim()) {
+  alert("Please select a parent category.");
+  return;
+}
+
+if (
+  !isValidParentCategory(parentCategory) &&
+  parentCategory !== legacyCategory
+) {
+  alert("Please select a valid parent category.");
+  return;
+}
+
+if (
+  availableSubcategories.length > 0 &&
+  (
+    !subcategory ||
+    !isValidSubcategory(parentCategory, subcategory)
+  )
+) {
+  alert("Please select a valid subcategory.");
+  return;
+}
+
+if (
+  availableSubcategories.length === 0 &&
+  subcategory
+) {
+  alert("Invalid subcategory selected.");
+  return;
+}
 
   const numericPrice = Number(price);
   const numericOldPrice =
@@ -490,8 +575,10 @@ const handleUpdateProduct = async () => {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          name: name.trim(),
-          category: category.trim(),
+         name: name.trim(),
+         parentCategory: parentCategory.trim(),
+         subcategory: subcategory.trim(),
+         category: category.trim(),
 
           image: mainImage,
           images: cleanImages,
@@ -630,15 +717,69 @@ const handleUpdateProduct = async () => {
               />
             </div>
 
-            {/* Category */}
+           {/* Parent Category */}
 
-            <input
-              type="text"
-              placeholder="Category"
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              className="w-full border p-3 rounded-lg"
-            />
+<div>
+  <label className="block font-semibold mb-2">
+    Parent Category
+  </label>
+
+  <select
+    value={parentCategory}
+    disabled={saving}
+    onChange={(e) => {
+      setParentCategory(e.target.value);
+      setSubcategory("");
+      setLegacyCategory("");
+    }}
+    className="w-full border p-3 rounded-lg"
+  >
+    <option value="">Select Parent Category</option>
+
+    {legacyCategory && (
+      <option value={legacyCategory}>
+        Existing Category: {legacyCategory}
+      </option>
+    )}
+
+    {Object.keys(PRODUCT_CATEGORIES).map((item) => (
+      <option key={item} value={item}>
+        {item}
+      </option>
+    ))}
+  </select>
+</div>
+
+{/* Subcategory */}
+
+{parentCategory && availableSubcategories.length > 0 && (
+  <div>
+    <label className="block font-semibold mb-2">
+      Subcategory
+    </label>
+
+    <select
+      value={subcategory}
+      disabled={saving}
+      onChange={(e) => setSubcategory(e.target.value)}
+      className="w-full border p-3 rounded-lg"
+    >
+      <option value="">Select Subcategory</option>
+
+      {availableSubcategories.map((item) => (
+        <option key={item} value={item}>
+          {item}
+        </option>
+      ))}
+    </select>
+  </div>
+)}
+
+{parentCategory && (
+  <p className="text-sm text-gray-500">
+    Selected Category: {category}
+  </p>
+)}
 
             {/* Product Images */}
 

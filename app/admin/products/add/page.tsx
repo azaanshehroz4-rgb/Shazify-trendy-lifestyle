@@ -10,6 +10,12 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "../../../context/AuthContext";
 import { useEffect, useState, useRef } from "react";
 import { logActivity } from "../../../lib/activityLogger";
+import {
+  PRODUCT_CATEGORIES,
+  getSubcategories,
+  isValidParentCategory,
+  isValidSubcategory,
+} from "../../../lib/productCategories";
 
 type SizeRow = {
   name: string;
@@ -24,7 +30,12 @@ export default function AddProductPage() {
   const [stock, setStock] = useState("");
   const [name, setName] = useState("");
   const [sku, setSku] = useState("");
-  const [category, setCategory] = useState("");
+  const [parentCategory, setParentCategory] = useState("");
+const [subcategory, setSubcategory] = useState("");
+
+const category = subcategory || parentCategory;
+
+const availableSubcategories = getSubcategories(parentCategory);
 
   // Individual size inventory
   const [sizes, setSizes] = useState<SizeRow[]>([]);
@@ -201,10 +212,29 @@ export default function AddProductPage() {
       return;
     }
 
-    if (!category.trim()) {
-      alert("Please enter product category.");
-      return;
-    }
+   if (!parentCategory || !isValidParentCategory(parentCategory)) {
+  alert("Please select a valid parent category.");
+  return;
+}
+
+if (
+  availableSubcategories.length > 0 &&
+  (
+    !subcategory ||
+    !isValidSubcategory(parentCategory, subcategory)
+  )
+) {
+  alert("Please select a valid subcategory.");
+  return;
+}
+
+if (
+  availableSubcategories.length === 0 &&
+  subcategory
+) {
+  alert("Invalid subcategory selected.");
+  return;
+}
 
     if (
       !price.trim() ||
@@ -363,8 +393,10 @@ export default function AddProductPage() {
       // Public product data
       // IMPORTANT: Markaz SKU is NOT included here.
       batch.set(productRef, {
-        name: name.trim(),
-        category: category.trim(),
+       name: name.trim(),
+       parentCategory: parentCategory.trim(),
+       subcategory: subcategory.trim(),
+       category: category.trim(),
 
         // Main image
         image: cleanImages[0],
@@ -476,15 +508,62 @@ export default function AddProductPage() {
               </p>
             </div>
 
-            {/* Category */}
+           {/* Parent Category */}
 
-            <input
-              type="text"
-              placeholder="Category"
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              className="w-full border p-3 rounded-lg"
-            />
+<div>
+  <label className="block font-semibold mb-2">
+    Parent Category
+  </label>
+
+  <select
+    value={parentCategory}
+    disabled={uploading}
+    onChange={(e) => {
+      setParentCategory(e.target.value);
+      setSubcategory("");
+    }}
+    className="w-full border p-3 rounded-lg"
+  >
+    <option value="">Select Parent Category</option>
+
+    {Object.keys(PRODUCT_CATEGORIES).map((item) => (
+      <option key={item} value={item}>
+        {item}
+      </option>
+    ))}
+  </select>
+</div>
+
+{/* Subcategory */}
+
+{parentCategory && availableSubcategories.length > 0 && (
+  <div>
+    <label className="block font-semibold mb-2">
+      Subcategory
+    </label>
+
+    <select
+      value={subcategory}
+      disabled={uploading}
+      onChange={(e) => setSubcategory(e.target.value)}
+      className="w-full border p-3 rounded-lg"
+    >
+      <option value="">Select Subcategory</option>
+
+      {availableSubcategories.map((item) => (
+        <option key={item} value={item}>
+          {item}
+        </option>
+      ))}
+    </select>
+  </div>
+)}
+
+{parentCategory && (
+  <p className="text-sm text-gray-500">
+    Selected Category: {category}
+  </p>
+)}
 
             {/* Product Images */}
 

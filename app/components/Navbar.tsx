@@ -2,8 +2,8 @@
 "use client";
 
 import Image from "next/image";
-import { Heart, Menu, X } from "lucide-react";
-import { useState } from "react";
+import { Heart, Menu, X, Search } from "lucide-react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useWishlist } from "../context/WishlistContext";
 import { useSearch } from "../context/SearchContext";
 import Link from "next/link";
@@ -13,16 +13,34 @@ import { useRouter } from "next/navigation";
 import { useCurrency } from "../context/CurrencyContext";
 import type { Currency } from "../lib/currency";
 
+type SearchSuggestion = {
+  id: string;
+  label: string;
+  type: "product" | "parent" | "subcategory" | "category";
+  href: string;
+};
+
 export default function Navbar() {
   const { totalItems } = useCart();
   const { wishlist } = useWishlist();
-  const { search, setSearch } = useSearch();
+
+  const {
+    search,
+    setSearch,
+    searchProducts,
+    searchLoading,
+    searchError,
+  } = useSearch();
+
   const { user, logout } = useAuth();
   const router = useRouter();
 
   const { currency, setCurrency } = useCurrency();
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+
+  const searchAreaRef = useRef<HTMLDivElement>(null);
 
   const closeMenu = () => {
     setMenuOpen(false);
@@ -38,11 +56,202 @@ export default function Navbar() {
     closeMenu();
   };
 
+  // Close suggestions when clicking outside the search area.
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        searchAreaRef.current &&
+        !searchAreaRef.current.contains(event.target as Node)
+      ) {
+        setShowSuggestions(false);
+      }
+    };
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setShowSuggestions(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("keydown", handleEscape);
+
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, []);
+
+  // Build unique category and product suggestions from shared search data.
+  const suggestions = useMemo(() => {
+    const query = search.trim().toLowerCase();
+
+    if (!query) {
+      return [];
+    }
+
+    const categoryMap = new Map<string, SearchSuggestion>();
+
+    searchProducts.forEach((product) => {
+      if (product.parentCategory?.trim()) {
+        const parent = product.parentCategory.trim();
+
+        categoryMap.set(`parent:${parent.toLowerCase()}`, {
+          id: `parent:${parent.toLowerCase()}`,
+          label: parent,
+          type: "parent",
+          href: `/category/${encodeURIComponent(parent)}`,
+        });
+      }
+
+      if (product.subcategory?.trim()) {
+        const subcategory = product.subcategory.trim();
+
+        categoryMap.set(`subcategory:${subcategory.toLowerCase()}`, {
+          id: `subcategory:${subcategory.toLowerCase()}`,
+          label: subcategory,
+          type: "subcategory",
+          href: `/category/${encodeURIComponent(subcategory)}`,
+        });
+      }
+
+      // Preserve categories from older products.
+      if (
+        !product.parentCategory?.trim() &&
+        !product.subcategory?.trim() &&
+        product.category?.trim()
+      ) {
+        const category = product.category.trim();
+
+        categoryMap.set(`category:${category.toLowerCase()}`, {
+          id: `category:${category.toLowerCase()}`,
+          label: category,
+          type: "category",
+          href: `/category/${encodeURIComponent(category)}`,
+        });
+      }
+    });
+
+    const matchingCategories = Array.from(categoryMap.values())
+      .filter((item) => item.label.toLowerCase().includes(query))
+      .sort((a, b) => {
+        const order = {
+          parent: 0,
+          subcategory: 1,
+          category: 2,
+          product: 3,
+        };
+
+        return order[a.type] - order[b.type];
+      });
+
+    const matchingProducts: SearchSuggestion[] = searchProducts
+      .filter((product) =>
+        product.name.toLowerCase().includes(query)
+      )
+      .slice(0, 6)
+      .map((product) => ({
+        id: `product:${product.id}`,
+        label: product.name,
+        type: "product",
+        href: `/product/${product.id}`,
+      }));
+
+    return [...matchingCategories, ...matchingProducts].slice(0, 8);
+  }, [search, searchProducts]);
+
+  const handleSuggestionClick = (suggestion: SearchSuggestion) => {
+    setShowSuggestions(false);
+    setSearch("");
+    router.push(suggestion.href);
+  };
+
+  const renderSearchBox = (mobile = false) => (
+    <div className={mobile ? "md:hidden mt-4" : "hidden md:block flex-1 max-w-md mx-4"}>
+      <div className="relative">
+        <div className="relative">
+          <Search
+            size={18}
+            className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
+          />
+
+          <input
+            type="text"
+            placeholder="Search Products & Categories..."
+            value={search}
+            onFocus={() => setShowSuggestions(true)}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setShowSuggestions(true);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && suggestions.length > 0) {
+                event.preventDefault();
+                handleSuggestionClick(suggestions[0]);
+              }
+            }}
+            aria-label="Search products and categories"
+            aria-expanded={showSuggestions && search.trim().length > 0}
+            className="w-full border border-gray-300 rounded-lg pl-10 pr-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-pink-500"
+          />
+        </div>
+
+        {showSuggestions && search.trim().length > 0 && (
+          <div className="absolute z-50 top-full left-0 right-0 mt-2 bg-white border border-gray-200 rounded-xl shadow-xl overflow-hidden max-h-96 overflow-y-auto">
+
+            {searchLoading ? (
+              <p className="px-4 py-4 text-sm text-gray-500">
+                Loading suggestions...
+              </p>
+            ) : searchError ? (
+              <p className="px-4 py-4 text-sm text-red-500">
+                Search suggestions could not be loaded.
+              </p>
+            ) : suggestions.length > 0 ? (
+              <div className="py-2">
+                {suggestions.map((suggestion) => (
+                  <button
+                    key={suggestion.id}
+                    type="button"
+                    onClick={() => handleSuggestionClick(suggestion)}
+                    className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left hover:bg-pink-50 transition"
+                  >
+                    <span className="text-sm text-gray-800 font-medium">
+                      {suggestion.label}
+                    </span>
+
+                    <span className="text-[10px] uppercase tracking-wide text-pink-600 font-semibold shrink-0">
+                      {suggestion.type === "parent"
+                        ? "Category"
+                        : suggestion.type === "subcategory"
+                          ? "Subcategory"
+                          : suggestion.type === "category"
+                            ? "Category"
+                            : "Product"}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="px-4 py-4 text-sm text-gray-500">
+                No matching products or categories found.
+              </p>
+            )}
+
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <>
       {/* TOP HEADER */}
       <header className="bg-white shadow-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3">
+        <div
+          ref={searchAreaRef}
+          className="max-w-7xl mx-auto px-4 sm:px-6 py-3"
+        >
 
           {/* Desktop + Mobile Top Row */}
           <div className="flex items-center justify-between gap-3">
@@ -50,7 +259,10 @@ export default function Navbar() {
             {/* SHAZIFY LOGO */}
             <Link
               href="/"
-              onClick={closeMenu}
+              onClick={() => {
+                closeMenu();
+                setShowSuggestions(false);
+              }}
               className="flex items-center gap-2 shrink-0"
               aria-label="Shazify Home"
             >
@@ -69,15 +281,7 @@ export default function Navbar() {
             </Link>
 
             {/* Search - Desktop */}
-            <div className="hidden md:block flex-1 max-w-md mx-4">
-              <input
-                type="text"
-                placeholder="Search Products..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-full border border-gray-300 rounded-lg px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-pink-500"
-              />
-            </div>
+            {renderSearchBox()}
 
             {/* Currency Selector */}
             <div className="hidden md:block shrink-0">
@@ -97,7 +301,6 @@ export default function Navbar() {
 
             {/* Desktop Cart + Wishlist */}
             <div className="hidden md:flex items-center gap-3 shrink-0">
-
               <Link
                 href="/cart"
                 className="bg-pink-600 text-white px-6 py-3 rounded-lg hover:bg-pink-700 transition whitespace-nowrap"
@@ -112,7 +315,6 @@ export default function Navbar() {
                 <Heart size={20} />
                 ({wishlist.length})
               </Link>
-
             </div>
 
             {/* Mobile Menu Button */}
@@ -124,19 +326,10 @@ export default function Navbar() {
             >
               {menuOpen ? <X size={28} /> : <Menu size={28} />}
             </button>
-
           </div>
 
           {/* Mobile Search */}
-          <div className="md:hidden mt-4">
-            <input
-              type="text"
-              placeholder="Search Products..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full border border-gray-300 rounded-lg px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-pink-500"
-            />
-          </div>
+          {renderSearchBox(true)}
 
         </div>
       </header>
@@ -160,7 +353,7 @@ export default function Navbar() {
           </Link>
 
           <Link href="/blog" className="hover:text-yellow-300 transition">
-           Blog
+            Blog
           </Link>
 
           <Link href="/about" className="hover:text-yellow-300 transition">
@@ -216,14 +409,10 @@ export default function Navbar() {
             <Link href="/deals" onClick={closeMenu} className="block py-2 hover:text-yellow-300">
               Deals
             </Link>
-            <Link
-              href="/blog"
-              onClick={closeMenu}
-              className="block py-2 hover:text-yellow-300"
-            >
-                Blog
+
+            <Link href="/blog" onClick={closeMenu} className="block py-2 hover:text-yellow-300">
+              Blog
             </Link>
-            
 
             <Link href="/about" onClick={closeMenu} className="block py-2 hover:text-yellow-300">
               About
