@@ -345,20 +345,22 @@ export default function AdminOrdersPage() {
                             </td>
 
                             <td className="p-4">
-                              <select
-                                value={order.status || "Pending"}
+                             <select
+                              value={order.status || "Pending"}
+                              disabled={order.status === "Cancelled"}
                                 onChange={(e) =>
                                   updateOrderStatus(
-                                    order.id,
-                                    e.target.value
-                                  )
-                                }
-                                className="border rounded-lg px-3 py-2"
-                              >
+                                  order.id,
+                                 e.target.value
+                                )
+                               }
+                               className="border rounded-lg px-3 py-2 disabled:opacity-70 disabled:cursor-not-allowed"
+                             >
                                 <option value="Pending">Pending</option>
                                 <option value="Processing">Processing</option>
                                 <option value="Shipped">Shipped</option>
                                 <option value="Delivered">Delivered</option>
+                                <option value="Cancelled">Cancelled</option>
                               </select>
 
                               {(order.status === "Pending" ||
