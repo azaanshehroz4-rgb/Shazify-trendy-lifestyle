@@ -3,6 +3,7 @@ import { db } from "../../lib/firebase";
 import { collection, getDocs } from "firebase/firestore";
 import type { Metadata } from "next";
 import CategoryProducts from "../categoryproducts";
+import { getSubcategories } from "../../lib/productCategories";
 
 const SITE_URL = "https://www.shazify.shop";
 
@@ -12,22 +13,18 @@ function serializeFirestoreValue(value: any): any {
     return value;
   }
 
-  // Convert Firestore Timestamp into ISO string
   if (typeof value.toDate === "function") {
     return value.toDate().toISOString();
   }
 
-  // Convert JavaScript Date into ISO string
   if (value instanceof Date) {
     return value.toISOString();
   }
 
-  // Recursively convert arrays
   if (Array.isArray(value)) {
     return value.map(serializeFirestoreValue);
   }
 
-  // Recursively convert nested objects
   if (typeof value === "object") {
     const serialized: Record<string, any> = {};
 
@@ -41,15 +38,23 @@ function serializeFirestoreValue(value: any): any {
   return value;
 }
 
+function normalizeCategory(value: unknown): string {
+  return typeof value === "string"
+    ? value.trim().toLowerCase()
+    : "";
+}
+
 export async function generateMetadata({
   params,
 }: {
   params: Promise<{ category: string }>;
 }): Promise<Metadata> {
   const { category } = await params;
+  const decodedCategory = decodeURIComponent(category);
 
   const categoryName =
-    category.charAt(0).toUpperCase() + category.slice(1);
+    decodedCategory.charAt(0).toUpperCase() +
+    decodedCategory.slice(1);
 
   const title = `${categoryName} Products`;
 
@@ -69,13 +74,13 @@ export async function generateMetadata({
     ],
 
     alternates: {
-      canonical: `${SITE_URL}/category/${category}`,
+      canonical: `${SITE_URL}/category/${encodeURIComponent(decodedCategory)}`,
     },
 
     openGraph: {
       title,
       description,
-      url: `${SITE_URL}/category/${category}`,
+      url: `${SITE_URL}/category/${encodeURIComponent(decodedCategory)}`,
       siteName: "Shazify",
       type: "website",
       images: [
@@ -103,6 +108,8 @@ export default async function CategoryPage({
   params: Promise<{ category: string }>;
 }) {
   const { category } = await params;
+  const decodedCategory = decodeURIComponent(category).trim();
+  const normalizedCategory = normalizeCategory(decodedCategory);
 
   const snapshot = await getDocs(collection(db, "products"));
 
@@ -115,18 +122,44 @@ export default async function CategoryPage({
     });
   });
 
-  const decodedCategory = decodeURIComponent(category);
+  const subcategories = getSubcategories(decodedCategory);
 
-  const filteredProducts = products.filter(
-    (product: any) =>
-      product.category?.trim().toLowerCase() ===
-      decodedCategory.trim().toLowerCase()
-  );
+  const isParentCategory = subcategories.length > 0;
+
+  const filteredProducts = products.filter((product: any) => {
+    const parentCategory = normalizeCategory(product.parentCategory);
+    const subcategory = normalizeCategory(product.subcategory);
+    const legacyCategory = normalizeCategory(product.category);
+
+    if (isParentCategory) {
+      return (
+        parentCategory === normalizedCategory ||
+        (
+          !parentCategory &&
+          subcategories.some(
+            (item) => normalizeCategory(item) === legacyCategory
+          )
+        ) ||
+        (
+          !parentCategory &&
+          legacyCategory === normalizedCategory
+        )
+      );
+    }
+
+    return (
+      subcategory === normalizedCategory ||
+      (
+        !subcategory &&
+        legacyCategory === normalizedCategory
+      )
+    );
+  });
 
   return (
     <div className="max-w-7xl mx-auto p-10">
       <h1 className="text-4xl font-bold capitalize mb-8">
-        {category}
+        {decodedCategory}
       </h1>
 
       <CategoryProducts products={filteredProducts} />

@@ -45,11 +45,26 @@ const handleAddToCart = (product: any) => {
     }
   };
 
-  const filteredProducts = products.filter((product) =>
-    product.name
-      .toLowerCase()
-      .includes(search.toLowerCase())
+ 
+const normalizedSearch = search.trim().toLowerCase();
+
+const filteredProducts = products.filter((product) => {
+  if (!normalizedSearch) {
+    return true;
+  }
+
+  return [
+    product.name,
+    product.category,
+    product.parentCategory,
+    product.subcategory,
+  ].some(
+    (value) =>
+      typeof value === "string" &&
+      value.toLowerCase().includes(normalizedSearch)
   );
+});
+
 
   return (
     <section className="max-w-7xl mx-auto px-3 sm:px-6 py-12 sm:py-20">
